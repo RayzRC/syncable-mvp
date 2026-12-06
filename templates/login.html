@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Host Login{% endblock %}
+
+{% block content %}
+<section class="auth-wrap">
+  <div class="card auth-card">
+    <div class="auth-header">
+      <span class="pill pill-emerald">Host Portal</span>
+      <h1>Sign in to your calendar</h1>
+      <p class="muted">Manage rooms and bookings across Agoda, Airbnb, WhatsApp, walk-ins, and direct guests.</p>
+    </div>
+
+    {% if error %}
+      <div class="alert alert-error" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('login') }}" class="stack-form">
+      <label class="field">
+        <span>Host Email</span>
+        <input
+          type="email"
+          name="email"
+          value="{{ email_value }}"
+          placeholder="host@demohomestay.my"
+          autocomplete="email"
+          required
+        >
+      </label>
+
+      <label class="field">
+        <span>Password</span>
+        <input
+          type="password"
+          name="password"
+          placeholder="Enter your password"
+          autocomplete="current-password"
+          required
+        >
+      </label>
+
+      <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+    </form>
+
+    <div class="auth-footnote">
+      <p class="muted">Demo Homestay credentials are listed in <code>README.md</code>.</p>
+    </div>
+  </div>
+</section>
+{% endblock %}

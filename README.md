@@ -1,0 +1,103 @@
+# SyncAble MVP
+
+A mobile-first booking calendar built for small independent homestays in Sabah.
+
+## Stack Choice
+
+**Python + Flask + SQLite + Server-Rendered HTML/CSS/Vanilla JS**
+
+Why this stack for an MVP:
+- **Zero build step & instant local run**: No Node bundler, TypeScript compile step, or external database server required. Python's built-in `sqlite3` auto-creates and seeds `Demo Homestay` on first run.
+- **Simple & maintainable**: One small Flask app (`app.py`), one database/validation module (`db.py`), clean Jinja2 templates, and mobile-first CSS.
+- **Free public deployment**:
+  - **PythonAnywhere (Recommended for zero-cost SQLite persistence)**: Free tier gives a public `https://<username>.pythonanywhere.com` link with persistent disk storage for the SQLite file and no credit card required.
+  - **Render / Koyeb**: Also works on free web service tiers using `gunicorn app:app` (note: free ephemeral disks reset on redeploy unless connected to an external Postgres/Turso database later).
+
+---
+
+## Demo Host Login
+
+On first startup, the app seeds **Demo Homestay** (`Kundasang, Sabah`) with:
+- **3 rooms**: Kinabalu View Room, Tanjung Garden Chalet, Semporna Loft
+- **6 confirmed bookings** across Agoda, Airbnb, WhatsApp, Walk-in, and Direct
+- **1 pending booking request**
+
+Use these credentials to sign in:
+- **Email**: `host@demohomestay.my`
+- **Password**: `sabah123`
+
+---
+
+## How to Run Locally
+
+### Windows (PowerShell)
+
+```powershell
+cd C:\syncable-mvp
+.\.venv\Scripts\python.exe app.py
+```
+
+If you are setting up the virtual environment from scratch:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
+
+### macOS / Linux
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+Then open **http://127.0.0.1:5000** in your browser (or open from your phone on the same Wi-Fi using your computer's local IP on port `5000`).
+
+---
+
+## Run Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+---
+
+## Deploy for Free with a Public Link (PythonAnywhere)
+
+1. Create a free account at [pythonanywhere.com](https://www.pythonanywhere.com/).
+2. Upload or `git clone` this repository into `/home/<username>/syncable-mvp`.
+3. Open a Bash console on PythonAnywhere and create a virtualenv:
+   ```bash
+   cd ~/syncable-mvp
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+4. In the **Web** tab, click **Add a new web app** -> **Manual configuration** -> choose Python 3.10+.
+5. Set **Virtualenv** to `/home/<username>/syncable-mvp/.venv`.
+6. Edit the **WSGI configuration file** to point to `app`:
+   ```python
+   import os
+   import sys
+
+   path = "/home/<username>/syncable-mvp"
+   if path not in sys.path:
+       sys.path.insert(0, path)
+
+   os.environ["SECRET_KEY"] = "replace-with-a-random-secret-key"
+
+   from app import app as application
+   ```
+7. Click **Reload** and visit `https://<username>.pythonanywhere.com`.
+
+---
+
+## Project Roadmap
+
+- **Stage 1 (Done)**: Host login, one unified mobile-first calendar for all rooms, manual booking with source label & date/overlap validation, and Demo Homestay seed data.
+- **Stage 2 (Next)**: Public guest page per homestay showing available dates and booking request submission (hiding guest phone numbers).
+- **Stage 3 (Planned)**: Host confirm/decline workflow, private guest status link (deposit details + house rules), deposit paid/unpaid toggle, WhatsApp button, and BM/English toggle.

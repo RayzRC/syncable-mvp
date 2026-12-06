@@ -1,0 +1,282 @@
+{% extends "base.html" %}
+{% block title %}Calendar{% endblock %}
+
+{% block header_actions %}
+  <button type="button" class="btn btn-primary btn-sm" id="openAddBookingBtn">+ Add Booking</button>
+{% endblock %}
+
+{% block content %}
+<section class="summary-strip" aria-label="Homestay summary">
+  <div class="stat-card">
+    <span class="stat-label">Rooms</span>
+    <strong class="stat-value">{{ rooms|length }}</strong>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Confirmed ({{ month_label.split(' ')[0] }})</span>
+    <strong class="stat-value">{{ confirmed_month_count }}</strong>
+  </div>
+  <div class="stat-card {% if pending_count > 0 %}stat-card-warn{% endif %}">
+    <span class="stat-label">Pending Requests</span>
+    <strong class="stat-value">{{ pending_count }}</strong>
+  </div>
+</section>
+
+<section class="card calendar-card">
+  <div class="cal-toolbar">
+    <div class="cal-nav">
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', month=prev_month) }}" aria-label="Previous month">&larr; Prev</a>
+      <h1 class="cal-title">{{ month_label }}</h1>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', month=next_month) }}" aria-label="Next month">Next &rarr;</a>
+    </div>
+    <div class="cal-toolbar-right">
+      {% if month_param != today_month %}
+        <a class="btn btn-outline btn-sm" href="{{ url_for('host_calendar', month=today_month) }}">Today</a>
+      {% endif %}
+      <button type="button" class="btn btn-primary btn-sm mobile-only-btn" id="openAddBookingMobileBtn">+ Add Booking</button>
+    </div>
+  </div>
+
+  <div class="cal-legend">
+    <span class="legend-item"><span class="swatch swatch-confirmed"></span> Confirmed</span>
+    <span class="legend-item"><span class="swatch swatch-pending"></span> Pending request</span>
+    <span class="legend-item"><span class="swatch swatch-unpaid"></span> Deposit unpaid</span>
+    <span class="legend-hint muted">Tip: Tap any free date to add a booking, or tap a stay to view guest details.</span>
+  </div>
+
+  <div class="cal-scroll" style="--day-count: {{ days_in_month }};">
+    <div class="cal-matrix">
+      <!-- Header row -->
+      <div class="cal-header">
+        <div class="cal-corner">Room</div>
+        {% for d in days %}
+          <div class="cal-day-head {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}">
+            <span class="day-wk">{{ d.weekday }}</span>
+            <span class="day-num">{{ d.day }}</span>
+          </div>
+        {% endfor %}
+      </div>
+
+      <!-- Room rows -->
+      {% for rr in room_rows %}
+      <div class="cal-room-row" style="--lane-count: {{ rr.lane_count }};">
+        <div class="cal-room-label" style="grid-row: 1 / span {{ rr.lane_count }};">
+          <div class="room-name">{{ rr.room['name'] }}</div>
+          <div class="room-meta">{{ rr.room['capacity'] }} pax · RM {{ rr.room['nightly_rate'] }}</div>
+        </div>
+
+        {% for d in days %}
+          <button
+            type="button"
+            class="cal-cell {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}"
+            style="grid-column: {{ loop.index + 1 }}; grid-row: 1 / span {{ rr.lane_count }};"
+            data-add-booking="true"
+            data-room-id="{{ rr.room['id'] }}"
+            data-date="{{ d.iso }}"
+            title="Add booking in {{ rr.room['name'] }} starting {{ d.iso }}"
+            aria-label="Add booking in {{ rr.room['name'] }} on {{ d.iso }}"
+          ></button>
+        {% endfor %}
+
+        {% for b in rr.bookings %}
+          <button
+            type="button"
+            class="booking-bar status-{{ b.status }} source-{{ b.source_slug }} {% if b.continues_left %}cont-left{% endif %} {% if b.continues_right %}cont-right{% endif %}"
+            style="grid-column: {{ b.col_start }} / {{ b.col_end }}; grid-row: {{ b.lane }};"
+            data-booking-inspect="true"
+            data-guest-name="{{ b.guest_name }}"
+            data-guest-phone="{{ b.guest_phone }}"
+            data-room-name="{{ b.room_name }}"
+            data-check-in="{{ b.check_in }}"
+            data-check-out="{{ b.check_out }}"
+            data-nights="{{ b.nights }}"
+            data-source="{{ b.source }}"
+            data-status="{{ b.status }}"
+            data-deposit="{{ b.deposit_status }}"
+            data-notes="{{ b.notes }}"
+            title="{{ b.guest_name }} ({{ b.source }} · {{ b.status }})"
+          >
+            <span class="bar-name">{{ b.guest_name }}</span>
+            <span class="bar-meta">
+              {{ b.source }}{% if b.status == 'pending' %} · Pending{% endif %}{% if b.deposit_status == 'unpaid' %} · Unpaid{% endif %}
+            </span>
+          </button>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="card list-card" aria-label="Upcoming and pending bookings">
+  <div class="section-head">
+    <h2>Active &amp; Upcoming Bookings</h2>
+    <span class="muted">Guest phone numbers are visible only to you (host).</span>
+  </div>
+
+  {% if upcoming_bookings %}
+    <div class="booking-cards">
+      {% for b in upcoming_bookings %}
+      <article class="booking-item {% if b['status'] == 'pending' %}is-pending{% endif %}">
+        <div class="booking-item-top">
+          <div>
+            <strong>{{ b['guest_name'] }}</strong>
+            <div class="muted small">{{ b['room_name'] }}</div>
+          </div>
+          <div class="badge-row">
+            <span class="badge badge-source-{{ b['source'].lower().replace('-', '') }}">{{ b['source'] }}</span>
+            <span class="badge badge-status-{{ b['status'] }}">{{ b['status']|capitalize }}</span>
+            <span class="badge badge-deposit-{{ b['deposit_status'] }}">Deposit: {{ b['deposit_status']|capitalize }}</span>
+          </div>
+        </div>
+        <div class="booking-item-bottom">
+          <span>{{ b['check_in'] }} &rarr; {{ b['check_out'] }}</span>
+          <span class="host-phone">Tel: {{ b['guest_phone'] }}</span>
+        </div>
+        {% if b['notes'] %}
+          <p class="booking-notes">{{ b['notes'] }}</p>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="muted">No upcoming bookings yet. Tap <strong>+ Add Booking</strong> to add one.</p>
+  {% endif %}
+</section>
+
+<!-- Add Manual Booking Modal / Bottom Sheet -->
+<div class="modal-backdrop {% if open_modal %}is-open{% endif %}" id="addBookingModal" {% if not open_modal %}hidden{% endif %}>
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="addBookingTitle">
+    <div class="modal-head">
+      <h2 id="addBookingTitle">Add Manual Booking</h2>
+      <button type="button" class="icon-close" id="closeAddBookingBtn" aria-label="Close">&times;</button>
+    </div>
+
+    {% if form_error %}
+      <div class="alert alert-error" role="alert">{{ form_error }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('create_booking') }}" class="stack-form" id="manualBookingForm">
+      <input type="hidden" name="current_month" value="{{ month_param }}">
+
+      <label class="field">
+        <span>Room</span>
+        <select name="room_id" id="bookingRoomId" required>
+          {% for r in rooms %}
+            <option value="{{ r['id'] }}" {% if form_data['room_id']|string == r['id']|string %}selected{% endif %}>
+              {{ r['name'] }} (RM {{ r['nightly_rate'] }}/night)
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span>Guest Name</span>
+          <input type="text" name="guest_name" value="{{ form_data['guest_name'] }}" placeholder="e.g. Amirah Rosli" required>
+        </label>
+
+        <label class="field">
+          <span>Guest Phone (Host only)</span>
+          <input type="tel" name="guest_phone" value="{{ form_data['guest_phone'] }}" placeholder="e.g. +60198887766" required>
+        </label>
+      </div>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span>Check-in</span>
+          <input type="date" name="check_in" id="bookingCheckIn" value="{{ form_data['check_in'] }}" required>
+        </label>
+
+        <label class="field">
+          <span>Check-out</span>
+          <input type="date" name="check_out" id="bookingCheckOut" value="{{ form_data['check_out'] }}" required>
+        </label>
+      </div>
+
+      <div class="form-grid-3">
+        <label class="field">
+          <span>Source</span>
+          <select name="source" required>
+            {% for src in sources %}
+              <option value="{{ src }}" {% if form_data['source'] == src %}selected{% endif %}>{{ src }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Status</span>
+          <select name="status" required>
+            <option value="confirmed" {% if form_data['status'] == 'confirmed' %}selected{% endif %}>Confirmed</option>
+            <option value="pending" {% if form_data['status'] == 'pending' %}selected{% endif %}>Pending</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Deposit</span>
+          <select name="deposit_status" required>
+            {% for dep in deposit_statuses %}
+              <option value="{{ dep }}" {% if form_data['deposit_status'] == dep %}selected{% endif %}>{{ dep|capitalize }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Notes (optional)</span>
+        <input type="text" name="notes" value="{{ form_data['notes'] }}" placeholder="e.g. Late arrival 9pm, extra pillow">
+      </label>
+
+      <p class="field-hint error-text" id="clientDateWarning" hidden>Check-out date must be after check-in date.</p>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="cancelAddBookingBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Booking</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Booking Detail Sheet -->
+<div class="modal-backdrop" id="bookingDetailModal" hidden>
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="detailGuestName">
+    <div class="modal-head">
+      <div>
+        <span class="pill pill-emerald" id="detailSource">Source</span>
+        <h2 id="detailGuestName">Guest Name</h2>
+      </div>
+      <button type="button" class="icon-close" id="closeDetailBtn" aria-label="Close">&times;</button>
+    </div>
+
+    <dl class="detail-grid">
+      <div>
+        <dt>Room</dt>
+        <dd id="detailRoom"></dd>
+      </div>
+      <div>
+        <dt>Dates</dt>
+        <dd id="detailDates"></dd>
+      </div>
+      <div>
+        <dt>Phone (Host only)</dt>
+        <dd id="detailPhone"></dd>
+      </div>
+      <div>
+        <dt>Status &amp; Deposit</dt>
+        <dd id="detailStatus"></dd>
+      </div>
+      <div class="detail-full" id="detailNotesWrap">
+        <dt>Notes</dt>
+        <dd id="detailNotes"></dd>
+      </div>
+    </dl>
+
+    <div class="modal-actions">
+      <button type="button" class="btn btn-primary btn-block" id="closeDetailDoneBtn">Close</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
+{% endblock %}
