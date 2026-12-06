@@ -14,6 +14,7 @@ from werkzeug.security import generate_password_hash
 BOOKING_SOURCES = ("Agoda", "Airbnb", "WhatsApp", "Walk-in", "Direct")
 BOOKING_STATUSES = ("pending", "confirmed", "declined")
 DEPOSIT_STATUSES = ("paid", "unpaid")
+UNIT_TYPES = ("Whole house", "Room", "Chalet")
 SABAH_TZ = timezone(timedelta(hours=8))
 
 DEFAULT_DEMO_SETTINGS = {
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS rooms (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     homestay_id INTEGER NOT NULL REFERENCES homestays(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
+    unit_type TEXT NOT NULL DEFAULT 'Room',
     description TEXT NOT NULL DEFAULT '',
     capacity INTEGER NOT NULL DEFAULT 2,
     nightly_rate INTEGER NOT NULL DEFAULT 0,
@@ -155,7 +157,7 @@ def get_connection(db_path: str) -> sqlite3.Connection:
 
 
 def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
-    """Safely add new Stage 3 columns to existing databases."""
+    """Safely add new columns to existing databases."""
     cols = {
         row["name"]
         for row in conn.execute("PRAGMA table_info(homestays)").fetchall()
@@ -169,6 +171,14 @@ def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
     for col_name, col_def in new_cols.items():
         if col_name not in cols:
             conn.execute(f"ALTER TABLE homestays ADD COLUMN {col_name} {col_def};")
+
+    room_cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(rooms)").fetchall()
+    }
+    if "unit_type" not in room_cols:
+        conn.execute("ALTER TABLE rooms ADD COLUMN unit_type TEXT NOT NULL DEFAULT 'Room';")
+        conn.execute("UPDATE rooms SET unit_type = 'Chalet' WHERE name LIKE '%Chalet%';")
 
     # Backfill demo homestay structured deposit fields if blank
     conn.execute(
@@ -191,7 +201,7 @@ def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
 
 
 def init_db(db_path: str, seed: bool = True) -> None:
-    """Create tables, run lightweight migrations, and optionally seed Demo Homestay."""
+    """Create tables, run lightweight migrations, and optionally seed demo homestays."""
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
@@ -203,15 +213,15 @@ def init_db(db_path: str, seed: bool = True) -> None:
         conn.close()
 
 
-def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) -> None:
-    """Insert Demo Homestay, 3 rooms, 6 confirmed bookings, and 1 pending request if empty."""
-    existing = conn.execute("SELECT COUNT(*) AS cnt FROM homestays").fetchone()["cnt"]
-    if existing > 0:
+def _seed_rumah_tamu_kampung(conn: sqlite3.Connection, today: date) -> None:
+    """Insert second demo homestay 'Rumah Tamu Kampung' with 1 whole-house unit if missing."""
+    exists = conn.execute(
+        "SELECT id FROM homestays WHERE slug = 'rumah-tamu-kampung'"
+    ).fetchone()
+    if exists is not None:
         return
 
-    today = anchor_date or date.today()
     cur = conn.cursor()
-
     cur.execute(
         """
         INSERT INTO homestays (
@@ -222,58 +232,49 @@ def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) ->
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            "Demo Homestay",
-            "demo-homestay",
-            "Kundasang, Sabah",
-            "host@demohomestay.my",
-            generate_password_hash("sabah123"),
-            DEFAULT_DEMO_SETTINGS["whatsapp_number"],
-            DEFAULT_DEMO_SETTINGS["deposit_details"],
-            DEFAULT_DEMO_SETTINGS["deposit_amount"],
-            DEFAULT_DEMO_SETTINGS["deposit_bank"],
-            DEFAULT_DEMO_SETTINGS["deposit_account"],
-            DEFAULT_DEMO_SETTINGS["deposit_instructions"],
-            DEFAULT_DEMO_SETTINGS["house_rules"],
+            "Rumah Tamu Kampung",
+            "rumah-tamu-kampung",
+            "Kota Belud, Sabah",
+            "kampung@rumahtamu.my",
+            generate_password_hash("kampung123"),
+            "+60138885678",
+            "RM 150 booking deposit via Bank Islam 1001-2233-4455 (Rumah Tamu Kampung)",
+            "RM 150 flat booking deposit",
+            "Bank Islam / DuitNow",
+            "1001-2233-4455 (Rumah Tamu Kampung)",
+            "Send your transfer receipt on WhatsApp within 24 hours after confirmation.",
+            "Check-in 2:00 PM, Check-out 12:00 PM. Whole house for family stays. Please keep the compound clean and avoid loud noise after 10:30 PM.",
         ),
     )
-    homestay_id = cur.lastrowid
+    kampung_id = cur.lastrowid
 
-    rooms_seed = [
-        ("Kinabalu View Room", "Queen bed, mountain view balcony", 2, 180, 1),
-        ("Tanjung Garden Chalet", "2 Queen beds, private garden patio", 4, 240, 2),
-        ("Semporna Loft", "King + 1 single bed, breezy attic", 3, 210, 3),
-    ]
-    room_ids: list[int] = []
-    for name, desc, cap, rate, order in rooms_seed:
-        cur.execute(
-            """
-            INSERT INTO rooms (homestay_id, name, description, capacity, nightly_rate, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (homestay_id, name, desc, cap, rate, order),
-        )
-        room_ids.append(int(cur.lastrowid))
+    cur.execute(
+        """
+        INSERT INTO rooms (homestay_id, name, unit_type, description, capacity, nightly_rate, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            kampung_id,
+            "Rumah Kampung (3 Bedrooms)",
+            "Whole house",
+            "Entire wooden kampung house with 3 bedrooms, kitchen & paddy-field verandah",
+            6,
+            350,
+            1,
+        ),
+    )
+    unit_id = int(cur.lastrowid)
 
     def d(offset_days: int) -> str:
         return (today + timedelta(days=offset_days)).isoformat()
 
-    # 6 confirmed bookings + 1 pending request across the 3 rooms
-    bookings_seed = [
-        # Room 1: Kinabalu View Room
-        (room_ids[0], "Aiman Hakim", "+60123456701", d(-3), d(1), "Agoda", "confirmed", "paid", "Early check-in requested"),
-        (room_ids[0], "Sarah Lim", "+60168882211", d(4), d(7), "Airbnb", "confirmed", "paid", "Anniversary trip"),
-        (room_ids[0], "Dayang Nurul", "+60138765432", d(10), d(13), "Direct", "pending", "unpaid", "Waiting for host confirmation"),
-        # Room 2: Tanjung Garden Chalet
-        (room_ids[1], "Jason Wong", "+60198112233", d(-1), d(2), "WhatsApp", "confirmed", "paid", "Family of 4"),
-        (room_ids[1], "Farah Aziz", "+60175554433", d(5), d(8), "Walk-in", "confirmed", "unpaid", "Pay balance on arrival"),
-        # Room 3: Semporna Loft
-        (room_ids[2], "Elena Tan", "+601122334455", d(1), d(4), "Direct", "confirmed", "paid", ""),
-        (room_ids[2], "Razif Omar", "+60149998877", d(9), d(12), "Agoda", "confirmed", "unpaid", "Late check-in ~8pm"),
-    ]
-
     now_dt = datetime.now(SABAH_TZ)
-    for idx, (room_id, guest_name, guest_phone, check_in, check_out, source, status, deposit_status, notes) in enumerate(bookings_seed):
-        created_ts = (now_dt - timedelta(hours=len(bookings_seed) - idx)).strftime("%Y-%m-%d %H:%M:%S")
+    sample_bookings = [
+        ("Noraini Salleh", "+60198884411", d(2), d(5), "WhatsApp", "confirmed", "paid", "Family gathering"),
+        ("Kelvin Chong", "+60168887722", d(10), d(13), "Direct", "confirmed", "unpaid", "Weekend trip"),
+    ]
+    for idx, (g_name, g_phone, ci, co, src, st, dep, notes) in enumerate(sample_bookings):
+        created_ts = (now_dt - timedelta(hours=4 - idx)).strftime("%Y-%m-%d %H:%M:%S")
         cur.execute(
             """
             INSERT INTO bookings (
@@ -283,22 +284,117 @@ def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) ->
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                homestay_id,
-                room_id,
-                guest_name,
-                guest_phone,
-                check_in,
-                check_out,
-                source,
-                status,
-                deposit_status,
+                kampung_id,
+                unit_id,
+                g_name,
+                g_phone,
+                ci,
+                co,
+                src,
+                st,
+                dep,
                 secrets.token_urlsafe(16),
                 notes,
                 created_ts,
             ),
         )
-
     conn.commit()
+
+
+def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) -> None:
+    """Insert Demo Homestay (3 units) and Rumah Tamu Kampung (1 whole-house unit) idempotently."""
+    today = anchor_date or date.today()
+    demo_exists = conn.execute(
+        "SELECT id FROM homestays WHERE slug = 'demo-homestay'"
+    ).fetchone()
+
+    if demo_exists is None:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO homestays (
+                name, slug, location, host_email, password_hash,
+                whatsapp_number, deposit_details,
+                deposit_amount, deposit_bank, deposit_account, deposit_instructions,
+                house_rules
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "Demo Homestay",
+                "demo-homestay",
+                "Kundasang, Sabah",
+                "host@demohomestay.my",
+                generate_password_hash("sabah123"),
+                DEFAULT_DEMO_SETTINGS["whatsapp_number"],
+                DEFAULT_DEMO_SETTINGS["deposit_details"],
+                DEFAULT_DEMO_SETTINGS["deposit_amount"],
+                DEFAULT_DEMO_SETTINGS["deposit_bank"],
+                DEFAULT_DEMO_SETTINGS["deposit_account"],
+                DEFAULT_DEMO_SETTINGS["deposit_instructions"],
+                DEFAULT_DEMO_SETTINGS["house_rules"],
+            ),
+        )
+        homestay_id = cur.lastrowid
+
+        rooms_seed = [
+            ("Kinabalu View Room", "Room", "Queen bed, mountain view balcony", 2, 180, 1),
+            ("Tanjung Garden Chalet", "Chalet", "2 Queen beds, private garden patio", 4, 240, 2),
+            ("Semporna Loft", "Room", "King + 1 single bed, breezy attic", 3, 210, 3),
+        ]
+        room_ids: list[int] = []
+        for name, u_type, desc, cap, rate, order in rooms_seed:
+            cur.execute(
+                """
+                INSERT INTO rooms (homestay_id, name, unit_type, description, capacity, nightly_rate, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (homestay_id, name, u_type, desc, cap, rate, order),
+            )
+            room_ids.append(int(cur.lastrowid))
+
+        def d(offset_days: int) -> str:
+            return (today + timedelta(days=offset_days)).isoformat()
+
+        # 6 confirmed bookings + 1 pending request across the 3 units
+        bookings_seed = [
+            (room_ids[0], "Aiman Hakim", "+60123456701", d(-3), d(1), "Agoda", "confirmed", "paid", "Early check-in requested"),
+            (room_ids[0], "Sarah Lim", "+60168882211", d(4), d(7), "Airbnb", "confirmed", "paid", "Anniversary trip"),
+            (room_ids[0], "Dayang Nurul", "+60138765432", d(10), d(13), "Direct", "pending", "unpaid", "Waiting for host confirmation"),
+            (room_ids[1], "Jason Wong", "+60198112233", d(-1), d(2), "WhatsApp", "confirmed", "paid", "Family of 4"),
+            (room_ids[1], "Farah Aziz", "+60175554433", d(5), d(8), "Walk-in", "confirmed", "unpaid", "Pay balance on arrival"),
+            (room_ids[2], "Elena Tan", "+601122334455", d(1), d(4), "Direct", "confirmed", "paid", ""),
+            (room_ids[2], "Razif Omar", "+60149998877", d(9), d(12), "Agoda", "confirmed", "unpaid", "Late check-in ~8pm"),
+        ]
+
+        now_dt = datetime.now(SABAH_TZ)
+        for idx, (room_id, guest_name, guest_phone, check_in, check_out, source, status, deposit_status, notes) in enumerate(bookings_seed):
+            created_ts = (now_dt - timedelta(hours=len(bookings_seed) - idx)).strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute(
+                """
+                INSERT INTO bookings (
+                    homestay_id, room_id, guest_name, guest_phone,
+                    check_in, check_out, source, status, deposit_status,
+                    private_token, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    homestay_id,
+                    room_id,
+                    guest_name,
+                    guest_phone,
+                    check_in,
+                    check_out,
+                    source,
+                    status,
+                    deposit_status,
+                    secrets.token_urlsafe(16),
+                    notes,
+                    created_ts,
+                ),
+            )
+        conn.commit()
+
+    _seed_rumah_tamu_kampung(conn, today)
 
 
 def parse_iso_date(value: str) -> date | None:
@@ -426,7 +522,7 @@ def validate_and_create_booking(
         (room_id, homestay_id),
     ).fetchone()
     if room is None:
-        return None, "Selected room was not found for this homestay."
+        return None, "Selected unit was not found for this homestay."
 
     check_in = parse_iso_date(check_in_str)
     check_out = parse_iso_date(check_out_str)
@@ -479,7 +575,7 @@ def validate_and_create_booking(
         if duplicate is not None:
             return (
                 None,
-                "A pending request for this room and dates with the same phone number already exists.",
+                "A pending request for this unit and dates with the same phone number already exists.",
             )
 
     cur = conn.execute(
@@ -695,13 +791,14 @@ def update_homestay_settings(
 
 
 def get_booking_by_token(conn: sqlite3.Connection, token: str) -> sqlite3.Row | None:
-    """Fetch a booking by its private token along with room and homestay details."""
+    """Fetch a booking by its private token along with unit and homestay details."""
     if not token:
         return None
     return conn.execute(
         """
         SELECT b.*,
                r.name AS room_name,
+               r.unit_type AS unit_type,
                r.nightly_rate AS room_rate,
                h.name AS homestay_name,
                h.slug AS homestay_slug,
@@ -719,3 +816,163 @@ def get_booking_by_token(conn: sqlite3.Connection, token: str) -> sqlite3.Row | 
         """,
         (token,),
     ).fetchone()
+
+
+def _validate_unit_fields(
+    name: str,
+    unit_type: str,
+    nightly_rate_raw: str | int,
+    capacity_raw: str | int,
+    description: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    name = (name or "").strip()
+    unit_type = (unit_type or "").strip()
+    description = (description or "").strip()
+
+    if not name:
+        return None, "Unit name is required."
+    if unit_type not in UNIT_TYPES:
+        return None, f"Unit type must be one of: {', '.join(UNIT_TYPES)}."
+
+    try:
+        nightly_rate = int(nightly_rate_raw)
+    except (TypeError, ValueError):
+        return None, "Price per night must be a whole number (RM)."
+    if nightly_rate < 0:
+        return None, "Price per night cannot be negative."
+
+    try:
+        capacity = int(capacity_raw)
+    except (TypeError, ValueError):
+        return None, "Max guests must be a whole number."
+    if capacity < 1:
+        return None, "Max guests must be at least 1."
+
+    return {
+        "name": name,
+        "unit_type": unit_type,
+        "nightly_rate": nightly_rate,
+        "capacity": capacity,
+        "description": description,
+    }, None
+
+
+def create_unit(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    name: str,
+    unit_type: str,
+    nightly_rate: str | int,
+    capacity: str | int,
+    description: str = "",
+) -> tuple[int | None, str | None]:
+    """Create a new unit for a homestay."""
+    cleaned, err = _validate_unit_fields(name, unit_type, nightly_rate, capacity, description)
+    if err is not None or cleaned is None:
+        return None, err
+
+    max_order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), 0) AS m FROM rooms WHERE homestay_id = ?",
+        (homestay_id,),
+    ).fetchone()["m"]
+
+    cur = conn.execute(
+        """
+        INSERT INTO rooms (homestay_id, name, unit_type, description, capacity, nightly_rate, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            homestay_id,
+            cleaned["name"],
+            cleaned["unit_type"],
+            cleaned["description"],
+            cleaned["capacity"],
+            cleaned["nightly_rate"],
+            int(max_order) + 1,
+        ),
+    )
+    conn.commit()
+    return int(cur.lastrowid), None
+
+
+def update_unit(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    unit_id: int,
+    name: str,
+    unit_type: str,
+    nightly_rate: str | int,
+    capacity: str | int,
+    description: str = "",
+) -> str | None:
+    """Update an existing unit owned by homestay_id."""
+    existing = conn.execute(
+        "SELECT id FROM rooms WHERE id = ? AND homestay_id = ?",
+        (unit_id, homestay_id),
+    ).fetchone()
+    if existing is None:
+        return "Unit not found."
+
+    cleaned, err = _validate_unit_fields(name, unit_type, nightly_rate, capacity, description)
+    if err is not None or cleaned is None:
+        return err
+
+    conn.execute(
+        """
+        UPDATE rooms
+        SET name = ?, unit_type = ?, description = ?, capacity = ?, nightly_rate = ?
+        WHERE id = ? AND homestay_id = ?
+        """,
+        (
+            cleaned["name"],
+            cleaned["unit_type"],
+            cleaned["description"],
+            cleaned["capacity"],
+            cleaned["nightly_rate"],
+            unit_id,
+            homestay_id,
+        ),
+    )
+    conn.commit()
+    return None
+
+
+def delete_unit(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    unit_id: int,
+) -> str | None:
+    """Delete a unit if it is not the last unit and has no confirmed or pending bookings."""
+    existing = conn.execute(
+        "SELECT id, name FROM rooms WHERE id = ? AND homestay_id = ?",
+        (unit_id, homestay_id),
+    ).fetchone()
+    if existing is None:
+        return "Unit not found."
+
+    total_units = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM rooms WHERE homestay_id = ?",
+        (homestay_id,),
+    ).fetchone()["cnt"]
+    if total_units <= 1:
+        return "You must keep at least 1 unit in your homestay."
+
+    active_bookings = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt FROM bookings
+        WHERE room_id = ? AND homestay_id = ? AND status IN ('confirmed', 'pending')
+        """,
+        (unit_id, homestay_id),
+    ).fetchone()["cnt"]
+    if active_bookings > 0:
+        return f"Cannot delete '{existing['name']}' while it has confirmed or pending bookings."
+
+    conn.execute(
+        "DELETE FROM rooms WHERE id = ? AND homestay_id = ?",
+        (unit_id, homestay_id),
+    )
+    conn.commit()
+    return None

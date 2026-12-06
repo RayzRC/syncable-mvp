@@ -25,9 +25,12 @@ from werkzeug.security import check_password_hash
 from db import (
     BOOKING_SOURCES,
     DEPOSIT_STATUSES,
+    UNIT_TYPES,
     canonical_malaysian_phone,
     confirm_booking,
+    create_unit,
     decline_booking,
+    delete_unit,
     find_overlapping_pending_ids,
     format_created_at,
     get_booking_by_token,
@@ -36,9 +39,10 @@ from db import (
     parse_iso_date,
     update_deposit_status,
     update_homestay_settings,
+    update_unit,
     validate_and_create_booking,
 )
-from i18n import MONTH_NAMES, WEEKDAYS, get_texts, resolve_lang
+from i18n import MONTH_NAMES, UNIT_TYPE_LABELS, WEEKDAYS, get_texts, resolve_lang
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
@@ -171,7 +175,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         rooms = db.execute(
             """
-            SELECT id, name, description, capacity, nightly_rate
+            SELECT id, name, unit_type, description, capacity, nightly_rate
             FROM rooms
             WHERE homestay_id = ?
             ORDER BY sort_order, id
@@ -534,6 +538,121 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             error=error,
         ), (400 if error else 200)
 
+    def _get_host_units(homestay_id: int) -> list[Any]:
+        return get_db().execute(
+            """
+            SELECT r.*,
+                   (
+                       SELECT COUNT(*) FROM bookings b
+                       WHERE b.room_id = r.id AND b.status IN ('confirmed', 'pending')
+                   ) AS active_bookings_count
+            FROM rooms r
+            WHERE r.homestay_id = ?
+            ORDER BY r.sort_order, r.id
+            """,
+            (homestay_id,),
+        ).fetchall()
+
+    @app.route("/units", methods=["GET"])
+    @login_required
+    def host_units():
+        units = _get_host_units(g.homestay["id"])
+        default_add = {
+            "name": "",
+            "unit_type": UNIT_TYPES[1],
+            "nightly_rate": "180",
+            "capacity": "2",
+            "description": "",
+        }
+        return render_template(
+            "units.html",
+            units=units,
+            unit_types=UNIT_TYPES,
+            add_form=default_add,
+            add_error=None,
+            edit_error=None,
+            editing_id=None,
+        )
+
+    @app.route("/units", methods=["POST"])
+    @login_required
+    def host_create_unit():
+        add_form = {
+            "name": request.form.get("name", ""),
+            "unit_type": request.form.get("unit_type", UNIT_TYPES[1]),
+            "nightly_rate": request.form.get("nightly_rate", ""),
+            "capacity": request.form.get("capacity", ""),
+            "description": request.form.get("description", ""),
+        }
+        _unit_id, err = create_unit(
+            get_db(),
+            homestay_id=g.homestay["id"],
+            **add_form,
+        )
+        if err is not None:
+            return render_template(
+                "units.html",
+                units=_get_host_units(g.homestay["id"]),
+                unit_types=UNIT_TYPES,
+                add_form=add_form,
+                add_error=err,
+                edit_error=None,
+                editing_id=None,
+            ), 400
+
+        flash(f"Unit '{add_form['name'].strip()}' added.", "success")
+        return redirect(url_for("host_units"))
+
+    @app.route("/units/<int:unit_id>/edit", methods=["POST"])
+    @login_required
+    def host_edit_unit(unit_id: int):
+        edit_form = {
+            "name": request.form.get("name", ""),
+            "unit_type": request.form.get("unit_type", UNIT_TYPES[1]),
+            "nightly_rate": request.form.get("nightly_rate", ""),
+            "capacity": request.form.get("capacity", ""),
+            "description": request.form.get("description", ""),
+        }
+        err = update_unit(
+            get_db(),
+            homestay_id=g.homestay["id"],
+            unit_id=unit_id,
+            **edit_form,
+        )
+        if err is not None:
+            return render_template(
+                "units.html",
+                units=_get_host_units(g.homestay["id"]),
+                unit_types=UNIT_TYPES,
+                add_form={
+                    "name": "",
+                    "unit_type": UNIT_TYPES[1],
+                    "nightly_rate": "180",
+                    "capacity": "2",
+                    "description": "",
+                },
+                add_error=None,
+                edit_error=err,
+                editing_id=unit_id,
+            ), 400
+
+        flash(f"Unit '{edit_form['name'].strip()}' updated.", "success")
+        return redirect(url_for("host_units"))
+
+    @app.route("/units/<int:unit_id>/delete", methods=["POST"])
+    @login_required
+    def host_delete_unit(unit_id: int):
+        err = delete_unit(
+            get_db(),
+            homestay_id=g.homestay["id"],
+            unit_id=unit_id,
+        )
+        if err is not None:
+            flash(err, "error")
+        else:
+            flash("Unit deleted.", "info")
+        return redirect(url_for("host_units"))
+
     def _build_public_homestay_context(
         homestay: Any,
         *,
@@ -553,7 +672,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
         rooms = db.execute(
             """
-            SELECT id, name, description, capacity, nightly_rate
+            SELECT id, name, unit_type, description, capacity, nightly_rate
             FROM rooms
             WHERE homestay_id = ?
             ORDER BY sort_order, id
@@ -637,6 +756,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return {
             "lang": lang,
             "t": t,
+            "unit_type_labels": UNIT_TYPE_LABELS[lang],
             "month_names": MONTH_NAMES[lang],
             "weekdays": WEEKDAYS[lang],
             "public_homestay": {

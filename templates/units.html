@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}My Units{% endblock %}
+
+{% block header_actions %}
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar') }}">&larr; Calendar</a>
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('host_settings') }}">Settings</a>
+{% endblock %}
+
+{% block content %}
+<section class="units-layout">
+  <div class="card stack-card">
+    <div class="section-head">
+      <div>
+        <span class="pill pill-emerald">Homestay Inventory</span>
+        <h1>My Units</h1>
+        <p class="muted small">
+          {% if units|length == 1 %}
+            You have 1 unit. Your guest page skips the unit picker and opens straight to the calendar.
+          {% else %}
+            You have {{ units|length }} units. Guests can pick a unit and view its free dates.
+          {% endif %}
+        </p>
+      </div>
+    </div>
+
+    {% if edit_error %}
+      <div class="alert alert-error" role="alert">{{ edit_error }}</div>
+    {% endif %}
+
+    {% if units %}
+      <div class="units-grid">
+        {% for u in units %}
+        <article class="unit-card">
+          <div class="unit-card-head">
+            <div>
+              <span class="unit-type-pill">{{ u['unit_type'] }}</span>
+              <h3>{{ u['name'] }}</h3>
+            </div>
+            <div class="unit-price">RM {{ u['nightly_rate'] }}/night</div>
+          </div>
+
+          <div class="muted small">
+            Max {{ u['capacity'] }} guest{{ '' if u['capacity'] == 1 else 's' }}
+            {% if u['description'] %} · {{ u['description'] }}{% endif %}
+          </div>
+
+          <div class="unit-card-actions">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              data-toggle-edit="unit-edit-{{ u['id'] }}"
+            >Edit</button>
+
+            <form method="post" action="{{ url_for('host_delete_unit', unit_id=u['id']) }}" class="inline-form">
+              <button
+                type="submit"
+                class="btn btn-danger-outline btn-sm"
+                {% if units|length <= 1 or u['active_bookings_count'] > 0 %}
+                  disabled
+                  title="{% if units|length <= 1 %}Keep at least 1 unit{% else %}Cannot delete unit with active bookings{% endif %}"
+                {% endif %}
+              >Delete</button>
+            </form>
+          </div>
+
+          <div class="unit-edit-panel" id="unit-edit-{{ u['id'] }}" {% if editing_id != u['id'] %}hidden{% endif %}>
+            <form method="post" action="{{ url_for('host_edit_unit', unit_id=u['id']) }}" class="stack-form">
+              <div class="form-grid-2">
+                <label class="field">
+                  <span>Unit Name</span>
+                  <input type="text" name="name" value="{{ u['name'] }}" required>
+                </label>
+                <label class="field">
+                  <span>Type</span>
+                  <select name="unit_type" required>
+                    {% for ut in unit_types %}
+                      <option value="{{ ut }}" {% if u['unit_type'] == ut %}selected{% endif %}>{{ ut }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+              </div>
+              <div class="form-grid-2">
+                <label class="field">
+                  <span>Price per night (RM)</span>
+                  <input type="number" min="0" name="nightly_rate" value="{{ u['nightly_rate'] }}" required>
+                </label>
+                <label class="field">
+                  <span>Max guests</span>
+                  <input type="number" min="1" name="capacity" value="{{ u['capacity'] }}" required>
+                </label>
+              </div>
+              <label class="field">
+                <span>Short description</span>
+                <input type="text" name="description" value="{{ u['description'] }}" placeholder="e.g. 2 Queen beds, mountain view">
+              </label>
+              <div class="modal-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-toggle-edit="unit-edit-{{ u['id'] }}">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+              </div>
+            </form>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <strong>No units added yet</strong>
+        <p class="muted small">Add your first whole house, room, or chalet using the form.</p>
+      </div>
+    {% endif %}
+  </div>
+
+  <aside class="card stack-card">
+    <div class="section-head">
+      <h2>Add New Unit</h2>
+    </div>
+
+    {% if add_error %}
+      <div class="alert alert-error" role="alert">{{ add_error }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('host_create_unit') }}" class="stack-form">
+      <label class="field">
+        <span>Unit Name</span>
+        <input type="text" name="name" value="{{ add_form['name'] }}" placeholder="e.g. Bamboo Chalet" required>
+      </label>
+
+      <label class="field">
+        <span>Type</span>
+        <select name="unit_type" required>
+          {% for ut in unit_types %}
+            <option value="{{ ut }}" {% if add_form['unit_type'] == ut %}selected{% endif %}>{{ ut }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span>Price per night (RM)</span>
+          <input type="number" min="0" name="nightly_rate" value="{{ add_form['nightly_rate'] }}" required>
+        </label>
+        <label class="field">
+          <span>Max guests</span>
+          <input type="number" min="1" name="capacity" value="{{ add_form['capacity'] }}" required>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Short description</span>
+        <input type="text" name="description" value="{{ add_form['description'] }}" placeholder="e.g. Queen bed, garden balcony">
+      </label>
+
+      <button type="submit" class="btn btn-primary btn-block">+ Add Unit</button>
+    </form>
+  </aside>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  document.querySelectorAll("[data-toggle-edit]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const target = document.getElementById(btn.dataset.toggleEdit);
+      if (target) {
+        target.hidden = !target.hidden;
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

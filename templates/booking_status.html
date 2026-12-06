@@ -1,23 +1,15 @@
 {% extends "base.html" %}
 {% block title %}{{ booking['homestay_name'] }} · {{ t['booking_status_title'] }}{% endblock %}
 
-{% block topbar %}
-<header class="topbar">
-  <div class="topbar-inner">
-    <a class="brand" href="{{ url_for('public_homestay', slug=booking['homestay_slug'], lang=lang) }}">
-      <span class="brand-mark">SA</span>
-      <span class="brand-text">
-        <strong>{{ booking['homestay_name'] }}</strong>
-        <small>{{ booking['homestay_location'] }} · {{ t['booking_status_title'] }}</small>
-      </span>
-    </a>
+{% block brand_href %}{{ url_for('public_homestay', slug=booking['homestay_slug'], lang=lang) }}{% endblock %}
+{% block brand_title %}{{ booking['homestay_name'] }}{% endblock %}
+{% block brand_subtitle %}{{ booking['homestay_location'] }} · {{ t['booking_status_title'] }}{% endblock %}
 
-    <div class="lang-switch" role="group" aria-label="Language">
-      <a class="lang-btn {% if lang == 'en' %}is-active{% endif %}" href="{{ url_for('booking_status', token=booking['private_token'], lang='en') }}">EN</a>
-      <a class="lang-btn {% if lang == 'bm' %}is-active{% endif %}" href="{{ url_for('booking_status', token=booking['private_token'], lang='bm') }}">BM</a>
-    </div>
-  </div>
-</header>
+{% block topbar_right %}
+<div class="lang-switch" role="group" aria-label="Language">
+  <a class="lang-btn {% if lang == 'en' %}is-active{% endif %}" href="{{ url_for('booking_status', token=booking['private_token'], lang='en') }}">EN</a>
+  <a class="lang-btn {% if lang == 'bm' %}is-active{% endif %}" href="{{ url_for('booking_status', token=booking['private_token'], lang='bm') }}">BM</a>
+</div>
 {% endblock %}
 
 {% block content %}
