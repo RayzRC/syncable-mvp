@@ -37,8 +37,8 @@ class SyncAbleStage1Tests(unittest.TestCase):
     def test_seed_demo_homestay_counts(self) -> None:
         conn = get_connection(self.db_path)
         try:
-            homestays = conn.execute("SELECT * FROM homestays").fetchall()
-            rooms = conn.execute("SELECT * FROM rooms").fetchall()
+            homestays = conn.execute("SELECT * FROM homestays ORDER BY id").fetchall()
+            rooms = conn.execute("SELECT * FROM rooms ORDER BY id").fetchall()
             confirmed = conn.execute(
                 "SELECT * FROM bookings WHERE status = 'confirmed'"
             ).fetchall()
@@ -48,15 +48,25 @@ class SyncAbleStage1Tests(unittest.TestCase):
             tokens = conn.execute(
                 "SELECT DISTINCT private_token FROM bookings"
             ).fetchall()
+            demo_units = conn.execute(
+                "SELECT * FROM rooms WHERE homestay_id = ?", (homestays[0]["id"],)
+            ).fetchall()
+            kampung_units = conn.execute(
+                "SELECT * FROM rooms WHERE homestay_id = ?", (homestays[1]["id"],)
+            ).fetchall()
         finally:
             conn.close()
 
-        self.assertEqual(len(homestays), 1)
+        self.assertEqual(len(homestays), 2)
         self.assertEqual(homestays[0]["name"], "Demo Homestay")
-        self.assertEqual(len(rooms), 3)
-        self.assertEqual(len(confirmed), 6)
+        self.assertEqual(homestays[1]["name"], "Rumah Tamu Kampung")
+        self.assertEqual(len(demo_units), 3)
+        self.assertEqual(len(kampung_units), 1)
+        self.assertEqual(kampung_units[0]["unit_type"], "Whole house")
+        self.assertEqual(len(rooms), 4)
+        self.assertEqual(len(confirmed), 8)
         self.assertEqual(len(pending), 1)
-        self.assertEqual(len(tokens), 7)
+        self.assertEqual(len(tokens), 9)
 
     def test_auth_required_and_login_logout(self) -> None:
         resp = self.client.get("/calendar", follow_redirects=False)
@@ -522,7 +532,7 @@ class SyncAbleStage1Tests(unittest.TestCase):
         # BM switch on public homestay and private status page
         bm_pub = self.client.get("/h/demo-homestay?lang=bm")
         self.assertEqual(bm_pub.status_code, 200)
-        self.assertIn("1. Pilih Bilik".encode("utf-8"), bm_pub.data)
+        self.assertIn("1. Pilih Unit".encode("utf-8"), bm_pub.data)
         self.assertIn(b"https://wa.me/60198881234", bm_pub.data)
 
         bm_status_pending = self.client.get(status_location.replace("lang=en", "lang=bm"))
@@ -597,6 +607,169 @@ class SyncAbleStage1Tests(unittest.TestCase):
         self.assertIn(b"Maklumat Deposit", confirmed_bm.data)
         self.assertIn(b"Peraturan Rumah", confirmed_bm.data)
         self.assertIn(b"Sudah Dibayar", confirmed_bm.data)
+
+    def test_my_units_add_edit_delete_and_guards(self) -> None:
+        # Unauthenticated access redirects to login
+        unauth = self.client.get("/units", follow_redirects=False)
+        self.assertEqual(unauth.status_code, 302)
+        self.assertIn("/login", unauth.headers["Location"])
+
+        self._login()
+        page = self.client.get("/units")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"My Units", page.data)
+        self.assertIn(b"Kinabalu View Room", page.data)
+
+        # Invalid add (negative price / invalid type) returns 400
+        bad_add = self.client.post(
+            "/units",
+            data={
+                "name": "Bad Unit",
+                "unit_type": "Whole house",
+                "nightly_rate": "-10",
+                "capacity": "2",
+                "description": "Invalid price",
+            },
+        )
+        self.assertEqual(bad_add.status_code, 400)
+        self.assertIn(b"cannot be negative", bad_add.data)
+
+        # Valid add
+        ok_add = self.client.post(
+            "/units",
+            data={
+                "name": "Bamboo River Chalet",
+                "unit_type": "Chalet",
+                "nightly_rate": "260",
+                "capacity": "4",
+                "description": "Riverside deck",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(ok_add.status_code, 200)
+        self.assertIn(b"Bamboo River Chalet", ok_add.data)
+
+        conn = get_connection(self.db_path)
+        new_unit = conn.execute(
+            "SELECT * FROM rooms WHERE name = 'Bamboo River Chalet'"
+        ).fetchone()
+        existing_booked_unit = conn.execute(
+            "SELECT id FROM rooms WHERE name = 'Kinabalu View Room'"
+        ).fetchone()
+        conn.close()
+        self.assertIsNotNone(new_unit)
+        self.assertEqual(new_unit["unit_type"], "Chalet")
+        self.assertEqual(new_unit["nightly_rate"], 260)
+        self.assertEqual(new_unit["capacity"], 4)
+
+        # Invalid edit preserves edit panel and returns 400
+        bad_edit = self.client.post(
+            f"/units/{new_unit['id']}/edit",
+            data={
+                "name": "",
+                "unit_type": "Whole house",
+                "nightly_rate": "300",
+                "capacity": "6",
+                "description": "Updated",
+            },
+        )
+        self.assertEqual(bad_edit.status_code, 400)
+        self.assertIn(b"Unit name is required", bad_edit.data)
+
+        # Valid edit
+        ok_edit = self.client.post(
+            f"/units/{new_unit['id']}/edit",
+            data={
+                "name": "Bamboo Villa",
+                "unit_type": "Whole house",
+                "nightly_rate": "320",
+                "capacity": "6",
+                "description": "Entire riverside villa",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(ok_edit.status_code, 200)
+        self.assertIn(b"Bamboo Villa", ok_edit.data)
+        self.assertIn(b"Whole house", ok_edit.data)
+
+        # Cannot delete a unit with active bookings
+        del_booked = self.client.post(
+            f"/units/{existing_booked_unit['id']}/delete",
+            follow_redirects=True,
+        )
+        self.assertEqual(del_booked.status_code, 200)
+        self.assertIn(b"while it has confirmed or pending bookings", del_booked.data)
+
+        # Can delete the newly added unit with no bookings
+        del_new = self.client.post(
+            f"/units/{new_unit['id']}/delete",
+            follow_redirects=True,
+        )
+        self.assertEqual(del_new.status_code, 200)
+        self.assertIn(b"Unit deleted", del_new.data)
+
+    def test_single_unit_homestay_skips_picker_and_kampung_login(self) -> None:
+        # Guest page for Rumah Tamu Kampung (1 whole-house unit) skips unit picker
+        pub = self.client.get("/h/rumah-tamu-kampung")
+        self.assertEqual(pub.status_code, 200)
+        self.assertIn(b"Rumah Tamu Kampung", pub.data)
+        self.assertIn(b"Rumah Kampung (3 Bedrooms)", pub.data)
+        self.assertIn(b"Whole house", pub.data)
+        self.assertNotIn(b"1. Pick a Unit", pub.data)
+        self.assertNotIn(b"roomPickerGrid", pub.data)
+        self.assertIn(b"Request Booking", pub.data)
+        # Never expose seeded guest names/phones on public page
+        self.assertNotIn(b"Noraini Salleh", pub.data)
+        self.assertNotIn(b"+60198884411", pub.data)
+
+        # BM mode also skips unit picker
+        pub_bm = self.client.get("/h/rumah-tamu-kampung?lang=bm")
+        self.assertEqual(pub_bm.status_code, 200)
+        self.assertNotIn(b"1. Pilih Unit", pub_bm.data)
+        self.assertIn(b"Rumah sebuah", pub_bm.data)
+        self.assertIn(b"Mohon Tempahan", pub_bm.data)
+
+        # Guest can submit a booking request on single-unit homestay
+        conn = get_connection(self.db_path)
+        kampung_unit = conn.execute(
+            """
+            SELECT r.id FROM rooms r
+            JOIN homestays h ON h.id = r.homestay_id
+            WHERE h.slug = 'rumah-tamu-kampung'
+            """
+        ).fetchone()
+        conn.close()
+
+        ci = (date.today() + timedelta(days=25)).isoformat()
+        co = (date.today() + timedelta(days=28)).isoformat()
+        req = self.client.post(
+            "/h/rumah-tamu-kampung/book",
+            data={
+                "room_id": str(kampung_unit["id"]),
+                "guest_name": "Keluarga Aziz",
+                "guest_phone": "0198881122",
+                "check_in": ci,
+                "check_out": co,
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(req.status_code, 302)
+        self.assertIn("/status/", req.headers["Location"])
+
+        # Second demo host login works and cannot delete its only unit
+        login_resp = self._login("kampung@rumahtamu.my", "kampung123")
+        self.assertEqual(login_resp.status_code, 302)
+        cal = self.client.get("/calendar")
+        self.assertEqual(cal.status_code, 200)
+        self.assertIn(b"Rumah Tamu Kampung", cal.data)
+        self.assertIn(b"Rumah Kampung (3 Bedrooms)", cal.data)
+
+        del_last = self.client.post(
+            f"/units/{kampung_unit['id']}/delete",
+            follow_redirects=True,
+        )
+        self.assertEqual(del_last.status_code, 200)
+        self.assertIn(b"keep at least 1 unit", del_last.data)
 
 
 if __name__ == "__main__":

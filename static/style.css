@@ -1040,6 +1040,7 @@ h3 {
 
 .public-left-card,
 .public-right-card {
+  flex: 1;
   height: 100%;
   display: flex;
   flex-direction: column;

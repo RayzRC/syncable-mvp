@@ -51,7 +51,7 @@
               </div>
               <span class="room-rate">RM {{ r['nightly_rate'] }}/{{ t['per_night'] }}</span>
             </div>
-            <div class="muted small">{{ r['description'] }} · {{ t['max'] }} {{ r['capacity'] }} {{ t['guests_unit'] }}</div>
+            <div class="muted small">{% if r['description'] %}{{ r['description'] }} · {% endif %}{{ t['max'] }} {{ r['capacity'] }} {{ t['guests_unit'] }}</div>
           </button>
           {% endfor %}
         </div>
@@ -68,7 +68,7 @@
             </div>
             <span class="room-rate">RM {{ single['nightly_rate'] }}/{{ t['per_night'] }}</span>
           </div>
-          <div class="muted small">{{ single['description'] }} · {{ t['max'] }} {{ single['capacity'] }} {{ t['guests_unit'] }}</div>
+          <div class="muted small">{% if single['description'] %}{{ single['description'] }} · {% endif %}{{ t['max'] }} {{ single['capacity'] }} {{ t['guests_unit'] }}</div>
         </div>
       {% endif %}
 

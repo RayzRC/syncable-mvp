@@ -64,17 +64,18 @@
           </div>
 
           <div class="unit-edit-panel" id="unit-edit-{{ u['id'] }}" {% if editing_id != u['id'] %}hidden{% endif %}>
+            {% set ef = edit_form if (editing_id == u['id'] and edit_form) else u %}
             <form method="post" action="{{ url_for('host_edit_unit', unit_id=u['id']) }}" class="stack-form">
               <div class="form-grid-2">
                 <label class="field">
                   <span>Unit Name</span>
-                  <input type="text" name="name" value="{{ u['name'] }}" required>
+                  <input type="text" name="name" value="{{ ef['name'] }}" required>
                 </label>
                 <label class="field">
                   <span>Type</span>
                   <select name="unit_type" required>
                     {% for ut in unit_types %}
-                      <option value="{{ ut }}" {% if u['unit_type'] == ut %}selected{% endif %}>{{ ut }}</option>
+                      <option value="{{ ut }}" {% if ef['unit_type'] == ut %}selected{% endif %}>{{ ut }}</option>
                     {% endfor %}
                   </select>
                 </label>
@@ -82,16 +83,16 @@
               <div class="form-grid-2">
                 <label class="field">
                   <span>Price per night (RM)</span>
-                  <input type="number" min="0" name="nightly_rate" value="{{ u['nightly_rate'] }}" required>
+                  <input type="number" min="0" name="nightly_rate" value="{{ ef['nightly_rate'] }}" required>
                 </label>
                 <label class="field">
                   <span>Max guests</span>
-                  <input type="number" min="1" name="capacity" value="{{ u['capacity'] }}" required>
+                  <input type="number" min="1" name="capacity" value="{{ ef['capacity'] }}" required>
                 </label>
               </div>
               <label class="field">
                 <span>Short description</span>
-                <input type="text" name="description" value="{{ u['description'] }}" placeholder="e.g. 2 Queen beds, mountain view">
+                <input type="text" name="description" value="{{ ef['description'] }}" placeholder="e.g. 2 Queen beds, mountain view">
               </label>
               <div class="modal-actions">
                 <button type="button" class="btn btn-ghost btn-sm" data-toggle-edit="unit-edit-{{ u['id'] }}">Cancel</button>

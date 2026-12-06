@@ -570,6 +570,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             unit_types=UNIT_TYPES,
             add_form=default_add,
             add_error=None,
+            edit_form=None,
             edit_error=None,
             editing_id=None,
         )
@@ -596,6 +597,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 unit_types=UNIT_TYPES,
                 add_form=add_form,
                 add_error=err,
+                edit_form=None,
                 edit_error=None,
                 editing_id=None,
             ), 400
@@ -632,6 +634,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "description": "",
                 },
                 add_error=None,
+                edit_form=edit_form,
                 edit_error=err,
                 editing_id=unit_id,
             ), 400

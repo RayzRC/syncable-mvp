@@ -7,7 +7,7 @@ A mobile-first booking calendar built for small independent homestays in Sabah.
 **Python + Flask + SQLite + Server-Rendered HTML/CSS/Vanilla JS**
 
 Why this stack for an MVP:
-- **Zero build step & instant local run**: No Node bundler, TypeScript compile step, or external database server required. Python's built-in `sqlite3` auto-creates and seeds `Demo Homestay` on first run.
+- **Zero build step & instant local run**: No Node bundler, TypeScript compile step, or external database server required. Python's built-in `sqlite3` auto-creates and seeds **Demo Homestay** and **Rumah Tamu Kampung** on first run.
 - **Simple & maintainable**: One small Flask app (`app.py`), one database/validation module (`db.py`), clean Jinja2 templates, and mobile-first CSS.
 - **Free public deployment**:
   - **PythonAnywhere (Recommended for zero-cost SQLite persistence)**: Free tier gives a public `https://<username>.pythonanywhere.com` link with persistent disk storage for the SQLite file and no credit card required.
@@ -15,16 +15,24 @@ Why this stack for an MVP:
 
 ---
 
-## Demo Host Login
+## Demo Host Logins
 
-On first startup, the app seeds **Demo Homestay** (`Kundasang, Sabah`) with:
-- **3 rooms**: Kinabalu View Room, Tanjung Garden Chalet, Semporna Loft
+On first startup, the app seeds two demo homestays:
+
+### 1. Demo Homestay (`Kundasang, Sabah`) — Multi-unit
+- **3 units**: Kinabalu View Room (`Room`), Tanjung Garden Chalet (`Chalet`), Semporna Loft (`Room`)
 - **6 confirmed bookings** across Agoda, Airbnb, WhatsApp, Walk-in, and Direct
 - **1 pending booking request**
-
-Use these credentials to sign in:
-- **Email**: `host@demohomestay.my`
+- **Host Email**: `host@demohomestay.my`
 - **Password**: `sabah123`
+- **Public Guest Page**: `http://127.0.0.1:5000/h/demo-homestay`
+
+### 2. Rumah Tamu Kampung (`Kota Belud, Sabah`) — Single whole-house unit
+- **1 unit**: Rumah Kampung (3 Bedrooms) (`Whole house`)
+- **2 confirmed bookings**
+- **Host Email**: `kampung@rumahtamu.my`
+- **Password**: `kampung123`
+- **Public Guest Page**: `http://127.0.0.1:5000/h/rumah-tamu-kampung`
 
 ---
 
@@ -96,17 +104,20 @@ Then open **http://127.0.0.1:5000** in your browser (or open from your phone on 
 
 ---
 
-## Public Guest & Status Pages
+## Public Guest & Host Pages
 
 Each homestay has a public guest booking page and private token-based status links (with an **EN / BM** language switch):
 - **Demo Homestay guest link**: `http://127.0.0.1:5000/h/demo-homestay`
+- **Rumah Tamu Kampung guest link**: `http://127.0.0.1:5000/h/rumah-tamu-kampung`
 - **Private guest status link**: `http://127.0.0.1:5000/status/<private_token>` (shown automatically after a guest submits a request, and shareable by the host via WhatsApp)
+- **Host units page**: `http://127.0.0.1:5000/units` (add, edit, and delete units: Whole house / Room / Chalet)
 - **Host settings page**: `http://127.0.0.1:5000/settings` (edit WhatsApp number, deposit details, and house rules)
 
 ---
 
 ## Project Roadmap
 
-- **Stage 1 (Done)**: Host login, one unified mobile-first calendar for all rooms, manual booking with source label & date/overlap validation, and Demo Homestay seed data.
+- **Stage 1 (Done)**: Host login, one unified mobile-first calendar for all units, manual booking with source label & date/overlap validation, and demo homestay seed data.
 - **Stage 2 (Done)**: Public guest page per homestay showing free dates and sending `pending` booking requests, host Confirm/Decline controls with overlap blocking, and host-only guest phone visibility.
 - **Stage 3 (Done)**: Earliest-first pending queue with `Requested on` timestamps and overlap notes, Malaysian phone validation (client + server), duplicate pending request protection, private guest status page (`/status/<token>`), editable deposit details & house rules (`/settings`), deposit paid/unpaid toggle, two-way WhatsApp buttons, and BM / English switch on guest pages.
+- **Stage 4 (Done)**: Unified "Unit" terminology (Whole house / Room / Chalet), Host "My Units" management page (`/units`), automatic unit-picker skip on single-unit guest pages, second demo homestay (`Rumah Tamu Kampung`), and refreshed green card UI.

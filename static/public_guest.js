@@ -185,7 +185,7 @@
     showRangeError("");
     if (checkInInput.value && checkOutInput.value) {
       if (rangeHasConflict(roomId, checkInInput.value, checkOutInput.value)) {
-        showRangeError(i18n.errConflict || "Selected dates are not available in this room.");
+        showRangeError(i18n.errConflict || "Selected dates are not available in this unit.");
       }
     }
     renderCalendar();
@@ -222,7 +222,7 @@
       return false;
     }
     if (ci && co && rangeHasConflict(roomId, ci, co)) {
-      showRangeError(i18n.errConflict || "Selected dates overlap an already booked stay in this room.");
+      showRangeError(i18n.errConflict || "Selected dates overlap an already booked stay in this unit.");
       return false;
     }
     if (phoneInput && !isValidMalaysianPhone(phoneInput.value)) {
