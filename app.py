@@ -144,34 +144,69 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return t["err_duplicate"]
         return err
 
+    def _build_booking_item(
+        row: Any,
+        *,
+        window_start: date,
+        window_end_exclusive: date,
+        overlapping_pending_ids: set[int],
+    ) -> dict[str, Any] | None:
+        ci = parse_iso_date(row["check_in"])
+        co = parse_iso_date(row["check_out"])
+        if ci is None or co is None:
+            return None
+        vis_start = max(ci, window_start)
+        vis_end = min(co, window_end_exclusive)
+        start_idx = (vis_start - window_start).days
+        end_idx = (vis_end - window_start).days
+        if end_idx <= start_idx:
+            return None
+
+        status_url = url_for("booking_status", token=row["private_token"], _external=True)
+        wa_msg = (
+            f"Hi {row['guest_name']}, here is your booking status link for "
+            f"{g.homestay['name']} ({row['room_name']}, {row['check_in']} to {row['check_out']}): "
+            f"{status_url}"
+        )
+        return {
+            "id": row["id"],
+            "room_id": row["room_id"],
+            "room_name": row["room_name"],
+            "guest_name": row["guest_name"],
+            "guest_phone": row["guest_phone"],
+            "check_in": row["check_in"],
+            "check_out": row["check_out"],
+            "check_in_date": ci,
+            "check_out_date": co,
+            "nights": (co - ci).days,
+            "source": row["source"],
+            "source_slug": row["source"].lower().replace("-", ""),
+            "status": row["status"],
+            "deposit_status": row["deposit_status"],
+            "notes": row["notes"],
+            "created_at_formatted": format_created_at(row["created_at"]),
+            "overlaps_other_request": row["status"] == "pending" and row["id"] in overlapping_pending_ids,
+            "status_url": status_url,
+            "whatsapp_status_url": _build_whatsapp_url(row["guest_phone"], wa_msg),
+            "start_idx": start_idx,
+            "end_idx": end_idx,
+            "col_start": 2 + start_idx,
+            "col_end": 2 + end_idx,
+            "continues_left": ci < window_start,
+            "continues_right": co > window_end_exclusive,
+        }
+
     def _build_calendar_context(
         homestay_id: int,
-        year: int,
-        month: int,
         *,
+        raw_month: str | None = None,
+        raw_start: str | None = None,
         form_data: dict[str, str] | None = None,
         form_error: str | None = None,
         open_modal: bool = False,
     ) -> dict[str, Any]:
         db = get_db()
         today = date.today()
-        days_in_month = calendar.monthrange(year, month)[1]
-        month_start = date(year, month, 1)
-        month_end_exclusive = month_start + timedelta(days=days_in_month)
-
-        days = []
-        for day_num in range(1, days_in_month + 1):
-            d = date(year, month, day_num)
-            days.append(
-                {
-                    "date": d,
-                    "iso": d.isoformat(),
-                    "day": day_num,
-                    "weekday": d.strftime("%a"),
-                    "is_weekend": d.weekday() >= 5,
-                    "is_today": d == today,
-                }
-            )
 
         rooms = db.execute(
             """
@@ -183,7 +218,49 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             (homestay_id,),
         ).fetchall()
 
-        month_bookings = db.execute(
+        is_single_unit = len(rooms) == 1
+        parsed_start = parse_iso_date(raw_start) if raw_start else None
+
+        if is_single_unit:
+            if raw_month:
+                year, month = _parse_month_param(raw_month)
+            elif parsed_start is not None:
+                year, month = parsed_start.year, parsed_start.month
+            else:
+                year, month = today.year, today.month
+            days_in_month = calendar.monthrange(year, month)[1]
+            window_start = date(year, month, 1)
+            window_end_exclusive = window_start + timedelta(days=days_in_month)
+            window_days = days_in_month
+        else:
+            if parsed_start is not None:
+                window_start = parsed_start
+            elif raw_month:
+                y, m = _parse_month_param(raw_month)
+                window_start = date(y, m, 1)
+            else:
+                window_start = today
+            window_days = 14
+            window_end_exclusive = window_start + timedelta(days=window_days)
+            year, month = window_start.year, window_start.month
+
+        days = []
+        for offset in range(window_days):
+            d = window_start + timedelta(days=offset)
+            days.append(
+                {
+                    "date": d,
+                    "iso": d.isoformat(),
+                    "day": d.day,
+                    "month_short": d.strftime("%b"),
+                    "weekday": d.strftime("%a"),
+                    "full_label": d.strftime("%a, %d %b"),
+                    "is_weekend": d.weekday() >= 5,
+                    "is_today": d == today,
+                }
+            )
+
+        window_bookings = db.execute(
             """
             SELECT b.*, r.name AS room_name
             FROM bookings b
@@ -194,7 +271,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
               AND b.check_out > ?
             ORDER BY b.check_in, b.id
             """,
-            (homestay_id, month_end_exclusive.isoformat(), month_start.isoformat()),
+            (homestay_id, window_end_exclusive.isoformat(), window_start.isoformat()),
         ).fetchall()
 
         overlapping_pending_ids = find_overlapping_pending_ids(db, homestay_id)
@@ -209,47 +286,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return _build_whatsapp_url(row["guest_phone"], msg)
 
         bookings_by_room: dict[int, list[dict[str, Any]]] = {r["id"]: [] for r in rooms}
-        for row in month_bookings:
-            ci = parse_iso_date(row["check_in"])
-            co = parse_iso_date(row["check_out"])
-            if ci is None or co is None:
-                continue
-            vis_start = max(ci, month_start)
-            vis_end = min(co, month_end_exclusive)
-            start_idx = (vis_start - month_start).days
-            end_idx = (vis_end - month_start).days
-            if end_idx <= start_idx:
-                continue
-
-            bookings_by_room[row["room_id"]].append(
-                {
-                    "id": row["id"],
-                    "room_id": row["room_id"],
-                    "room_name": row["room_name"],
-                    "guest_name": row["guest_name"],
-                    "guest_phone": row["guest_phone"],
-                    "check_in": row["check_in"],
-                    "check_out": row["check_out"],
-                    "nights": (co - ci).days,
-                    "source": row["source"],
-                    "source_slug": row["source"].lower().replace("-", ""),
-                    "status": row["status"],
-                    "deposit_status": row["deposit_status"],
-                    "notes": row["notes"],
-                    "created_at_formatted": format_created_at(row["created_at"]),
-                    "overlaps_other_request": row["status"] == "pending" and row["id"] in overlapping_pending_ids,
-                    "status_url": url_for("booking_status", token=row["private_token"], _external=True),
-                    "whatsapp_status_url": _host_wa_status_link(row),
-                    "start_idx": start_idx,
-                    "end_idx": end_idx,
-                    "col_start": 2 + start_idx,
-                    "col_end": 2 + end_idx,
-                    "continues_left": ci < month_start,
-                    "continues_right": co > month_end_exclusive,
-                }
+        for row in window_bookings:
+            item = _build_booking_item(
+                row,
+                window_start=window_start,
+                window_end_exclusive=window_end_exclusive,
+                overlapping_pending_ids=overlapping_pending_ids,
             )
+            if item is not None and row["room_id"] in bookings_by_room:
+                bookings_by_room[row["room_id"]].append(item)
 
-        # Assign visual lanes inside each room row so overlapping pending items never collide
+        # Assign visual lanes inside each unit row so overlapping pending items never collide
         room_rows: list[dict[str, Any]] = []
         for room in rooms:
             items = bookings_by_room[room["id"]]
@@ -273,6 +320,63 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "lane_count": max(1, len(lane_ends)),
                 }
             )
+
+        # Phone day-list for multi-unit 14-day view
+        mobile_days: list[dict[str, Any]] = []
+        if not is_single_unit:
+            for day_idx, d in enumerate(days):
+                units_with_stays: list[dict[str, Any]] = []
+                for room in rooms:
+                    stays = [
+                        item
+                        for item in bookings_by_room[room["id"]]
+                        if item["start_idx"] <= day_idx < item["end_idx"]
+                    ]
+                    if stays:
+                        units_with_stays.append({"room": room, "stays": stays})
+                mobile_days.append(
+                    {
+                        **d,
+                        "units_with_stays": units_with_stays,
+                    }
+                )
+
+        # 7-column Monday..Sunday month grid for single-unit homestays
+        month_weeks: list[list[dict[str, Any] | None]] = []
+        if is_single_unit and rooms:
+            single_items = bookings_by_room[rooms[0]["id"]]
+            cal = calendar.Calendar(firstweekday=0)
+            for week in cal.monthdatescalendar(year, month):
+                week_cells: list[dict[str, Any] | None] = []
+                for d in week:
+                    if d.month != month:
+                        week_cells.append(None)
+                        continue
+                    day_stays = []
+                    for item in single_items:
+                        if item["check_in_date"] <= d < item["check_out_date"]:
+                            day_stays.append(
+                                {
+                                    **item,
+                                    "is_first_day": d == item["check_in_date"],
+                                    "show_name": (
+                                        d == item["check_in_date"]
+                                        or (item["check_in_date"] < window_start and d == window_start)
+                                    ),
+                                }
+                            )
+                    week_cells.append(
+                        {
+                            "date": d,
+                            "iso": d.isoformat(),
+                            "day": d.day,
+                            "is_today": d == today,
+                            "is_weekend": d.weekday() >= 5,
+                            "bookings": day_stays,
+                            "has_confirmed": any(s["status"] == "confirmed" for s in day_stays),
+                        }
+                    )
+                month_weeks.append(week_cells)
 
         # Upcoming / recent bookings list: pending requests sorted earliest first
         recent_cutoff = (today - timedelta(days=7)).isoformat()
@@ -304,9 +408,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         pending_count = sum(1 for b in upcoming_bookings if b["status"] == "pending")
         confirmed_month_count = sum(
             1
-            for row in month_bookings
+            for row in window_bookings
             if row["status"] == "confirmed"
         )
+
+        last_day = window_end_exclusive - timedelta(days=1)
+        if window_start.year == last_day.year and window_start.month == last_day.month:
+            window_label = f"{window_start.strftime('%d')} – {last_day.strftime('%d %b %Y')}"
+        elif window_start.year == last_day.year:
+            window_label = f"{window_start.strftime('%d %b')} – {last_day.strftime('%d %b %Y')}"
+        else:
+            window_label = f"{window_start.strftime('%d %b %Y')} – {last_day.strftime('%d %b %Y')}"
 
         default_form = {
             "room_id": str(rooms[0]["id"]) if rooms else "",
@@ -325,11 +437,19 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return {
             "homestay": g.homestay,
             "rooms": rooms,
+            "is_single_unit": is_single_unit,
             "room_rows": room_rows,
             "days": days,
-            "days_in_month": days_in_month,
+            "mobile_days": mobile_days,
+            "month_weeks": month_weeks,
+            "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            "days_in_month": window_days,
+            "start_param": window_start.isoformat(),
+            "prev_2w": (window_start - timedelta(days=14)).isoformat(),
+            "next_2w": (window_start + timedelta(days=14)).isoformat(),
+            "window_label": window_label,
             "month_param": f"{year:04d}-{month:02d}",
-            "month_label": month_start.strftime("%B %Y"),
+            "month_label": window_start.strftime("%B %Y"),
             "prev_month": _shift_month(year, month, -1),
             "next_month": _shift_month(year, month, 1),
             "today_month": today.strftime("%Y-%m"),
@@ -381,11 +501,40 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         flash("You have been logged out.", "info")
         return redirect(url_for("login"))
 
+    def _host_calendar_redirect(homestay_id: int, *, focus_date: date | None = None):
+        unit_count = get_db().execute(
+            "SELECT COUNT(*) AS cnt FROM rooms WHERE homestay_id = ?",
+            (homestay_id,),
+        ).fetchone()["cnt"]
+        raw_start = (request.form.get("current_start") or "").strip()
+        raw_month = (request.form.get("current_month") or "").strip()
+
+        if unit_count == 1:
+            if focus_date is not None:
+                return redirect(url_for("host_calendar", month=focus_date.strftime("%Y-%m")))
+            if raw_month:
+                return redirect(url_for("host_calendar", month=raw_month))
+            return redirect(url_for("host_calendar"))
+
+        parsed_start = parse_iso_date(raw_start) if raw_start else None
+        if focus_date is not None:
+            if parsed_start is not None and parsed_start <= focus_date < (parsed_start + timedelta(days=14)):
+                return redirect(url_for("host_calendar", start=parsed_start.isoformat()))
+            return redirect(url_for("host_calendar", start=focus_date.isoformat()))
+        if parsed_start is not None:
+            return redirect(url_for("host_calendar", start=parsed_start.isoformat()))
+        if raw_month:
+            return redirect(url_for("host_calendar", month=raw_month))
+        return redirect(url_for("host_calendar"))
+
     @app.route("/calendar")
     @login_required
     def host_calendar():
-        year, month = _parse_month_param(request.args.get("month"))
-        ctx = _build_calendar_context(g.homestay["id"], year, month)
+        ctx = _build_calendar_context(
+            g.homestay["id"],
+            raw_month=request.args.get("month"),
+            raw_start=request.args.get("start"),
+        )
         return render_template("calendar.html", **ctx)
 
     @app.route("/bookings", methods=["POST"])
@@ -424,11 +573,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         )
 
         if err is not None or booking_id is None:
-            year, month = _parse_month_param(request.form.get("current_month"))
             ctx = _build_calendar_context(
                 g.homestay["id"],
-                year,
-                month,
+                raw_month=request.form.get("current_month"),
+                raw_start=request.form.get("current_start"),
                 form_data=form_data,
                 form_error=err or "Could not save booking.",
                 open_modal=True,
@@ -436,13 +584,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             return render_template("calendar.html", **ctx), 400
 
         ci_date = parse_iso_date(form_data["check_in"])
-        target_month = ci_date.strftime("%Y-%m") if ci_date else request.form.get("current_month")
         flash(
             f"Booking added for {form_data['guest_name'].strip()} "
             f"({form_data['check_in']} to {form_data['check_out']}).",
             "success",
         )
-        return redirect(url_for("host_calendar", month=target_month))
+        return _host_calendar_redirect(g.homestay["id"], focus_date=ci_date)
 
     @app.route("/bookings/<int:booking_id>/confirm", methods=["POST"])
     @login_required
@@ -452,19 +599,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             homestay_id=g.homestay["id"],
             booking_id=booking_id,
         )
-        target_month = request.form.get("current_month") or date.today().strftime("%Y-%m")
         if err is not None or updated is None:
             flash(err or "Could not confirm booking.", "error")
         else:
-            ci_date = parse_iso_date(updated["check_in"])
-            if ci_date and not request.form.get("current_month"):
-                target_month = ci_date.strftime("%Y-%m")
             flash(
                 f"Confirmed booking for {updated['guest_name']} "
                 f"({updated['check_in']} to {updated['check_out']}). Dates are now blocked.",
                 "success",
             )
-        return redirect(url_for("host_calendar", month=target_month))
+        return _host_calendar_redirect(g.homestay["id"])
 
     @app.route("/bookings/<int:booking_id>/decline", methods=["POST"])
     @login_required
@@ -474,12 +617,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             homestay_id=g.homestay["id"],
             booking_id=booking_id,
         )
-        target_month = request.form.get("current_month") or date.today().strftime("%Y-%m")
         if err is not None or updated is None:
             flash(err or "Could not decline booking.", "error")
         else:
             flash(f"Declined booking request from {updated['guest_name']}.", "info")
-        return redirect(url_for("host_calendar", month=target_month))
+        return _host_calendar_redirect(g.homestay["id"])
 
     @app.route("/bookings/<int:booking_id>/deposit", methods=["POST"])
     @login_required
@@ -491,7 +633,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             booking_id=booking_id,
             deposit_status=new_status,
         )
-        target_month = request.form.get("current_month") or date.today().strftime("%Y-%m")
         if err is not None or updated is None:
             flash(err or "Could not update deposit status.", "error")
         else:
@@ -499,7 +640,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 f"Deposit marked as {updated['deposit_status']} for {updated['guest_name']}.",
                 "success",
             )
-        return redirect(url_for("host_calendar", month=target_month))
+        return _host_calendar_redirect(g.homestay["id"])
 
     @app.route("/settings", methods=["GET", "POST"])
     @login_required

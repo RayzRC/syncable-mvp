@@ -771,6 +771,78 @@ class SyncAbleStage1Tests(unittest.TestCase):
         self.assertEqual(del_last.status_code, 200)
         self.assertIn(b"keep at least 1 unit", del_last.data)
 
+    def test_multi_unit_14_day_calendar_navigation_month_jump_and_mobile_cards(self) -> None:
+        self._login()
+        today = date.today()
+        cal = self.client.get("/calendar")
+        self.assertEqual(cal.status_code, 200)
+        html = cal.data.decode("utf-8")
+
+        # 14-day window controls, month picker, legend, and mobile day cards
+        self.assertIn("Previous 2 weeks", html)
+        self.assertIn("Next 2 weeks", html)
+        self.assertIn("Today", html)
+        self.assertIn('type="month" name="month"', html)
+        self.assertIn('style="--day-count: 14;"', html)
+        self.assertEqual(html.count('class="cal-day-head'), 14)
+        self.assertEqual(html.count('class="mobile-day-card'), 14)
+        self.assertIn("Deposit unpaid", html)
+        self.assertIn("is-unpaid", html)
+        self.assertIn("cal-mobile-days", html)
+        self.assertIn("Free", html)
+
+        # Next 2 weeks navigation shifts window start by +14 days
+        next_start = (today + timedelta(days=14)).isoformat()
+        next_resp = self.client.get(f"/calendar?start={next_start}")
+        self.assertEqual(next_resp.status_code, 200)
+        next_html = next_resp.data.decode("utf-8")
+        self.assertIn(f'data-date="{next_start}"', next_html)
+        self.assertIn(f'start={today.isoformat()}', next_html)
+
+        # Month picker jump goes to 1st of that month
+        jump_resp = self.client.get("/calendar?month=2027-02")
+        self.assertEqual(jump_resp.status_code, 200)
+        jump_html = jump_resp.data.decode("utf-8")
+        self.assertIn("01 – 14 Feb 2027", jump_html)
+        self.assertIn('data-date="2027-02-01"', jump_html)
+
+    def test_single_unit_month_grid_calendar_and_navigation(self) -> None:
+        self._login("kampung@rumahtamu.my", "kampung123")
+        cal = self.client.get("/calendar")
+        self.assertEqual(cal.status_code, 200)
+        html = cal.data.decode("utf-8")
+
+        # 7-column Mon..Sun month grid instead of 14-day timeline
+        self.assertIn("host-month-grid", html)
+        self.assertIn("host-month-weekdays", html)
+        self.assertNotIn("Previous 2 weeks", html)
+        self.assertNotIn("cal-mobile-days", html)
+        for wk in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"):
+            self.assertIn(f"<span>{wk}</span>", html)
+
+        # Free days open Add Booking, stays show details colour-coded by source + unpaid marker
+        self.assertIn('data-add-booking="true"', html)
+        self.assertIn('data-booking-inspect="true"', html)
+        self.assertIn("source-whatsapp", html)
+        self.assertIn("Deposit unpaid", html)
+
+        # Guest name appears on first day of stay (check seeded booking for Noraini Salleh)
+        today = date.today()
+        ci_noraini = today + timedelta(days=2)
+        if ci_noraini.month == today.month:
+            self.assertIn("Noraini Salleh", html)
+        else:
+            next_m = ci_noraini.strftime("%Y-%m")
+            next_cal = self.client.get(f"/calendar?month={next_m}")
+            self.assertIn(b"Noraini Salleh", next_cal.data)
+
+        # Previous / Next month buttons work
+        next_month_resp = self.client.get("/calendar?month=2027-03")
+        self.assertEqual(next_month_resp.status_code, 200)
+        self.assertIn(b"March 2027", next_month_resp.data)
+        self.assertIn(b"month=2027-02", next_month_resp.data)
+        self.assertIn(b"month=2027-04", next_month_resp.data)
+
 
 if __name__ == "__main__":
     unittest.main()

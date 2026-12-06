@@ -57,7 +57,7 @@ h3 {
 }
 
 .topbar-inner {
-  max-width: 1200px;
+  max-width: 1360px;
   margin: 0 auto;
   padding: 10px 14px;
   display: flex;
@@ -119,7 +119,7 @@ h3 {
 }
 
 .container {
-  max-width: 1200px;
+  max-width: 1360px;
   margin: 0 auto;
   padding: 16px 14px 28px;
   display: flex;
@@ -195,6 +195,13 @@ h3 {
   min-height: 36px;
   padding: 0 12px;
   font-size: 0.86rem;
+}
+
+.btn-xs {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  border-radius: 8px;
 }
 
 .btn-block {
@@ -426,6 +433,7 @@ h3 {
 
 .cal-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -437,10 +445,38 @@ h3 {
   text-align: center;
 }
 
+.cal-title-range {
+  min-width: 170px;
+}
+
 .cal-toolbar-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.cal-jump-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.cal-month-input {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+}
+
+.cal-month-input:focus {
+  outline: 2px solid rgba(20, 108, 67, 0.25);
+  border-color: var(--primary);
 }
 
 .mobile-only-btn {
@@ -489,8 +525,9 @@ h3 {
   border: 2px solid #dc2626;
 }
 
-/* Calendar Matrix */
+/* Calendar Matrix (14-day view on >= 700px, list cards on < 700px) */
 .cal-scroll {
+  display: none;
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -506,7 +543,29 @@ h3 {
 .cal-header,
 .cal-room-row {
   display: grid;
-  grid-template-columns: var(--room-col-width) repeat(var(--day-count), minmax(46px, 1fr));
+  grid-template-columns: var(--room-col-width) repeat(var(--day-count), minmax(68px, 1fr));
+}
+
+@media (min-width: 700px) {
+  .cal-scroll {
+    display: block;
+  }
+}
+
+@media (min-width: 1080px) {
+  .cal-scroll {
+    overflow-x: visible;
+  }
+
+  .cal-matrix {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .cal-header,
+  .cal-room-row {
+    grid-template-columns: var(--room-col-width) repeat(var(--day-count), minmax(0, 1fr));
+  }
 }
 
 .cal-header {
@@ -566,6 +625,16 @@ h3 {
 .day-num {
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+.day-mon {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cal-day-head.is-today .day-mon {
+  color: #065f46;
 }
 
 .cal-room-row {
@@ -630,9 +699,10 @@ h3 {
 .booking-bar {
   z-index: 3;
   align-self: center;
-  margin: 5px 3px;
-  padding: 5px 8px;
-  min-height: 40px;
+  margin: 5px 2px;
+  padding: 5px 7px;
+  min-height: 42px;
+  min-width: 0;
   border-radius: 8px;
   border: 1px solid transparent;
   text-align: left;
@@ -642,6 +712,10 @@ h3 {
   justify-content: center;
   overflow: hidden;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.booking-bar.status-confirmed.is-unpaid {
+  box-shadow: inset 0 0 0 2px #dc2626, 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .booking-bar.status-confirmed {
@@ -1542,4 +1616,384 @@ h3 {
 
 .unit-edit-panel[hidden] {
   display: none;
+}
+
+/* Mobile 14-day card list (< 700px) */
+.cal-mobile-days {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (min-width: 700px) {
+  .cal-mobile-days {
+    display: none;
+  }
+}
+
+.mobile-day-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mobile-day-card.is-weekend {
+  background: var(--surface-muted);
+}
+
+.mobile-day-card.is-today {
+  border-color: var(--primary);
+  background: #f0fdf4;
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.mobile-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobile-day-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94rem;
+}
+
+.mobile-day-units {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-unit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid #edf2ec;
+}
+
+.mobile-unit-name {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.mobile-unit-stays {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-stay-chip {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobile-stay-chip.status-confirmed {
+  background: var(--primary);
+  color: #fff;
+}
+
+.mobile-stay-chip.status-confirmed.source-agoda {
+  background: #1d4ed8;
+}
+
+.mobile-stay-chip.status-confirmed.source-airbnb {
+  background: #be123c;
+}
+
+.mobile-stay-chip.status-confirmed.source-whatsapp {
+  background: #15803d;
+}
+
+.mobile-stay-chip.status-confirmed.source-walkin {
+  background: #0f766e;
+}
+
+.mobile-stay-chip.status-confirmed.source-direct {
+  background: #4338ca;
+}
+
+.mobile-stay-chip.status-pending {
+  background: var(--warn-soft);
+  color: #78350f;
+  border: 1.5px dashed var(--warn);
+}
+
+.mobile-stay-chip.status-confirmed.is-unpaid {
+  box-shadow: inset 0 0 0 2px #dc2626;
+}
+
+.mobile-stay-guest {
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.mobile-stay-meta {
+  font-size: 0.74rem;
+  opacity: 0.95;
+  flex-shrink: 0;
+}
+
+.mobile-day-free {
+  width: 100%;
+  border: 1px dashed #b7e1c9;
+  border-radius: 9px;
+  background: #f5fbf7;
+  padding: 9px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+/* Single-unit 7-column month calendar grid */
+.single-unit-cal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.single-unit-cal-bar > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.host-month-weekdays,
+.host-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+@media (min-width: 700px) {
+  .host-month-weekdays,
+  .host-month-grid {
+    gap: 6px;
+  }
+}
+
+.host-month-weekdays span {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  padding: 2px 0;
+}
+
+.host-month-day {
+  min-width: 0;
+  min-height: 76px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  text-align: left;
+  overflow: hidden;
+}
+
+@media (min-width: 700px) {
+  .host-month-day {
+    min-height: 98px;
+    padding: 7px;
+  }
+}
+
+.host-month-day.is-empty {
+  border-color: transparent;
+  background: transparent;
+  min-height: 0;
+}
+
+.host-month-day.is-weekend {
+  background: #fafcf9;
+}
+
+.host-month-day.is-free {
+  cursor: pointer;
+  justify-content: space-between;
+  background: #f8fcf9;
+}
+
+.host-month-day.is-free:hover {
+  border-color: var(--primary);
+  background: #ecfdf5;
+}
+
+.host-month-day.is-today {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  background: #f0fdf4;
+}
+
+.hm-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.hm-day-num {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.hm-free-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--primary);
+  opacity: 0.85;
+}
+
+.hm-add-mini {
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--primary);
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hm-stays {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.month-stay-pill {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 5px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.month-stay-pill.status-confirmed {
+  background: var(--primary);
+  color: #fff;
+}
+
+.month-stay-pill.status-confirmed.source-agoda {
+  background: #1d4ed8;
+}
+
+.month-stay-pill.status-confirmed.source-airbnb {
+  background: #be123c;
+}
+
+.month-stay-pill.status-confirmed.source-whatsapp {
+  background: #15803d;
+}
+
+.month-stay-pill.status-confirmed.source-walkin {
+  background: #0f766e;
+}
+
+.month-stay-pill.status-confirmed.source-direct {
+  background: #4338ca;
+}
+
+.month-stay-pill.status-pending {
+  background: var(--warn-soft);
+  color: #78350f;
+  border: 1.5px dashed var(--warn);
+}
+
+.month-stay-pill.status-confirmed.is-unpaid {
+  box-shadow: inset 0 0 0 2px #dc2626;
+}
+
+.month-stay-pill.is-cont {
+  opacity: 0.88;
+}
+
+.hm-stay-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hm-stay-name {
+  font-weight: 700;
+}
+
+.hm-stay-cont {
+  font-size: 0.66rem;
+  font-weight: 600;
+  opacity: 0.92;
+}
+
+.hm-stay-markers {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.hm-marker-pending {
+  display: none;
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+@media (min-width: 700px) {
+  .hm-marker-pending {
+    display: inline;
+  }
+}
+
+.unpaid-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #ef4444;
+  border: 1px solid #fff;
+  display: inline-block;
 }

@@ -212,6 +212,14 @@
     });
   }
 
+  document.querySelectorAll(".cal-jump-form .cal-month-input").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.value && input.form) {
+        input.form.submit();
+      }
+    });
+  });
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeAddModal();

@@ -12,7 +12,7 @@
     <strong class="stat-value">{{ rooms|length }}</strong>
   </div>
   <div class="stat-card">
-    <span class="stat-label">Confirmed ({{ month_label.split(' ')[0] }})</span>
+    <span class="stat-label">Confirmed ({{ month_label.split(' ')[0] if is_single_unit else '14 days' }})</span>
     <strong class="stat-value">{{ confirmed_month_count }}</strong>
   </div>
   <div class="stat-card {% if pending_count > 0 %}stat-card-warn{% endif %}">
@@ -35,17 +35,35 @@
 
 <section class="card calendar-card">
   <div class="cal-toolbar">
-    <div class="cal-nav">
-      <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', month=prev_month) }}" aria-label="Previous month">&larr; Prev</a>
-      <h1 class="cal-title">{{ month_label }}</h1>
-      <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', month=next_month) }}" aria-label="Next month">Next &rarr;</a>
-    </div>
-    <div class="cal-toolbar-right">
-      {% if month_param != today_month %}
+    {% if is_single_unit %}
+      <div class="cal-nav">
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', month=prev_month) }}" aria-label="Previous month">&larr; Prev</a>
+        <h1 class="cal-title">{{ month_label }}</h1>
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', month=next_month) }}" aria-label="Next month">Next &rarr;</a>
+      </div>
+      <div class="cal-toolbar-right">
         <a class="btn btn-outline btn-sm" href="{{ url_for('host_calendar', month=today_month) }}">Today</a>
-      {% endif %}
-      <button type="button" class="btn btn-primary btn-sm mobile-only-btn" id="openAddBookingMobileBtn">+ Add Booking</button>
-    </div>
+        <form method="get" action="{{ url_for('host_calendar') }}" class="cal-jump-form">
+          <input type="month" name="month" value="{{ month_param }}" class="cal-month-input" aria-label="Jump to month">
+          <button type="submit" class="btn btn-ghost btn-sm">Go</button>
+        </form>
+        <button type="button" class="btn btn-primary btn-sm mobile-only-btn" id="openAddBookingMobileBtn">+ Add Booking</button>
+      </div>
+    {% else %}
+      <div class="cal-nav">
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', start=prev_2w) }}" aria-label="Previous 2 weeks">&larr; Previous 2 weeks</a>
+        <h1 class="cal-title cal-title-range">{{ window_label }}</h1>
+        <a class="btn btn-outline btn-sm" href="{{ url_for('host_calendar') }}">Today</a>
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar', start=next_2w) }}" aria-label="Next 2 weeks">Next 2 weeks &rarr;</a>
+      </div>
+      <div class="cal-toolbar-right">
+        <form method="get" action="{{ url_for('host_calendar') }}" class="cal-jump-form">
+          <input type="month" name="month" value="{{ month_param }}" class="cal-month-input" aria-label="Jump to month">
+          <button type="submit" class="btn btn-ghost btn-sm">Go</button>
+        </form>
+        <button type="button" class="btn btn-primary btn-sm mobile-only-btn" id="openAddBookingMobileBtn">+ Add Booking</button>
+      </div>
+    {% endif %}
   </div>
 
   <div class="cal-legend">
@@ -59,73 +77,243 @@
     <span class="legend-item"><span class="source-dot source-dot-direct"></span> Direct</span>
   </div>
 
-  <div class="cal-scroll" style="--day-count: {{ days_in_month }};">
-    <div class="cal-matrix">
-      <!-- Header row -->
-      <div class="cal-header">
-        <div class="cal-corner">Unit</div>
-        {% for d in days %}
-          <div class="cal-day-head {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}">
-            <span class="day-wk">{{ d.weekday }}</span>
-            <span class="day-num">{{ d.day }}</span>
-            {% if d.is_today %}<span class="today-tag">Today</span>{% endif %}
-          </div>
-        {% endfor %}
+  {% if rooms|length == 0 %}
+    <div class="empty-state">
+      <strong>No units yet</strong>
+      <p class="muted small">Add a unit in <a href="{{ url_for('host_units') }}">My Units</a> to start managing bookings.</p>
+    </div>
+  {% elif is_single_unit %}
+    {% set single = rooms[0] %}
+    <div class="single-unit-cal-bar">
+      <div>
+        <span class="unit-type-pill">{{ single['unit_type'] }}</span>
+        <strong>{{ single['name'] }}</strong>
       </div>
+      <span class="muted small">{{ single['capacity'] }} pax · RM {{ single['nightly_rate'] }}/night · Tap a free day to add a booking</span>
+    </div>
 
-      <!-- Unit rows -->
-      {% for rr in room_rows %}
-      <div class="cal-room-row" style="--lane-count: {{ rr.lane_count }};">
-        <div class="cal-room-label" style="grid-row: 1 / span {{ rr.lane_count }};">
-          <div class="room-name">{{ rr.room['name'] }}</div>
-          <div class="room-meta">{{ rr.room['unit_type'] }} · {{ rr.room['capacity'] }} pax · RM {{ rr.room['nightly_rate'] }}</div>
-        </div>
-
-        {% for d in days %}
-          <button
-            type="button"
-            class="cal-cell {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}"
-            style="grid-column: {{ loop.index + 1 }}; grid-row: 1 / span {{ rr.lane_count }};"
-            data-add-booking="true"
-            data-room-id="{{ rr.room['id'] }}"
-            data-date="{{ d.iso }}"
-            title="Add booking in {{ rr.room['name'] }} starting {{ d.iso }}"
-            aria-label="Add booking in {{ rr.room['name'] }} on {{ d.iso }}"
-          ></button>
-        {% endfor %}
-
-        {% for b in rr.bookings %}
-          <button
-            type="button"
-            class="booking-bar status-{{ b.status }} source-{{ b.source_slug }} {% if b.continues_left %}cont-left{% endif %} {% if b.continues_right %}cont-right{% endif %}"
-            style="grid-column: {{ b.col_start }} / {{ b.col_end }}; grid-row: {{ b.lane }};"
-            data-booking-inspect="true"
-            data-booking-id="{{ b.id }}"
-            data-guest-name="{{ b.guest_name }}"
-            data-guest-phone="{{ b.guest_phone }}"
-            data-room-name="{{ b.room_name }}"
-            data-check-in="{{ b.check_in }}"
-            data-check-out="{{ b.check_out }}"
-            data-nights="{{ b.nights }}"
-            data-source="{{ b.source }}"
-            data-status="{{ b.status }}"
-            data-deposit="{{ b.deposit_status }}"
-            data-notes="{{ b.notes }}"
-            data-created-at="{{ b.created_at_formatted }}"
-            data-overlaps-request="{{ 'true' if b.overlaps_other_request else 'false' }}"
-            data-whatsapp-url="{{ b.whatsapp_status_url }}"
-            title="{{ b.guest_name }} ({{ b.source }} · {{ b.status }})"
-          >
-            <span class="bar-name">{{ b.guest_name }}</span>
-            <span class="bar-meta">
-              {{ b.source }}{% if b.status == 'pending' %} · Pending{% endif %}{% if b.deposit_status == 'unpaid' %} · Unpaid{% endif %}
-            </span>
-          </button>
-        {% endfor %}
-      </div>
+    <div class="host-month-weekdays" aria-hidden="true">
+      {% for wk in weekdays %}
+        <span>{{ wk }}</span>
       {% endfor %}
     </div>
-  </div>
+
+    <div class="host-month-grid">
+      {% for week in month_weeks %}
+        {% for cell in week %}
+          {% if cell is none %}
+            <div class="host-month-day is-empty"></div>
+          {% elif cell.bookings|length == 0 %}
+            <button
+              type="button"
+              class="host-month-day is-free {% if cell.is_today %}is-today{% endif %} {% if cell.is_weekend %}is-weekend{% endif %}"
+              data-add-booking="true"
+              data-room-id="{{ single['id'] }}"
+              data-date="{{ cell.iso }}"
+              aria-label="Add booking in {{ single['name'] }} on {{ cell.iso }}"
+            >
+              <span class="hm-day-head">
+                <span class="hm-day-num">{{ cell.day }}</span>
+                {% if cell.is_today %}<span class="today-tag">Today</span>{% endif %}
+              </span>
+              <span class="hm-free-label">Free</span>
+            </button>
+          {% else %}
+            <div class="host-month-day has-stays {% if cell.is_today %}is-today{% endif %} {% if cell.is_weekend %}is-weekend{% endif %}">
+              <div class="hm-day-head">
+                <span class="hm-day-num">{{ cell.day }}</span>
+                {% if cell.is_today %}<span class="today-tag">Today</span>{% endif %}
+                {% if not cell.has_confirmed %}
+                  <button
+                    type="button"
+                    class="hm-add-mini"
+                    data-add-booking="true"
+                    data-room-id="{{ single['id'] }}"
+                    data-date="{{ cell.iso }}"
+                    title="Add booking on {{ cell.iso }}"
+                    aria-label="Add booking on {{ cell.iso }}"
+                  >+</button>
+                {% endif %}
+              </div>
+              <div class="hm-stays">
+                {% for b in cell.bookings %}
+                  <button
+                    type="button"
+                    class="month-stay-pill status-{{ b.status }} source-{{ b.source_slug }} {% if b.deposit_status == 'unpaid' %}is-unpaid{% endif %} {% if b.show_name %}is-start{% else %}is-cont{% endif %}"
+                    data-booking-inspect="true"
+                    data-booking-id="{{ b.id }}"
+                    data-guest-name="{{ b.guest_name }}"
+                    data-guest-phone="{{ b.guest_phone }}"
+                    data-room-name="{{ b.room_name }}"
+                    data-check-in="{{ b.check_in }}"
+                    data-check-out="{{ b.check_out }}"
+                    data-nights="{{ b.nights }}"
+                    data-source="{{ b.source }}"
+                    data-status="{{ b.status }}"
+                    data-deposit="{{ b.deposit_status }}"
+                    data-notes="{{ b.notes }}"
+                    data-created-at="{{ b.created_at_formatted }}"
+                    data-overlaps-request="{{ 'true' if b.overlaps_other_request else 'false' }}"
+                    data-whatsapp-url="{{ b.whatsapp_status_url }}"
+                    title="{{ b.guest_name }} ({{ b.source }} · {{ b.status }} · Deposit {{ b.deposit_status }})"
+                  >
+                    <span class="hm-stay-main">
+                      {% if b.show_name %}
+                        <span class="hm-stay-name">{{ b.guest_name }}</span>
+                      {% else %}
+                        <span class="hm-stay-cont">{{ b.source }}</span>
+                      {% endif %}
+                    </span>
+                    <span class="hm-stay-markers">
+                      {% if b.status == 'pending' %}<span class="hm-marker-pending">Pending</span>{% endif %}
+                      {% if b.deposit_status == 'unpaid' %}<span class="unpaid-dot" title="Deposit unpaid" aria-label="Deposit unpaid"></span>{% endif %}
+                    </span>
+                  </button>
+                {% endfor %}
+              </div>
+            </div>
+          {% endif %}
+        {% endfor %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <!-- Desktop & Tablet (>= 700px): 14-day timeline with sticky unit column -->
+    <div class="cal-scroll" style="--day-count: {{ days_in_month }};">
+      <div class="cal-matrix">
+        <div class="cal-header">
+          <div class="cal-corner">Unit</div>
+          {% for d in days %}
+            <div class="cal-day-head {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}">
+              <span class="day-wk">{{ d.weekday }}</span>
+              <span class="day-num">{{ d.day }} <small class="day-mon">{{ d.month_short }}</small></span>
+              {% if d.is_today %}<span class="today-tag">Today</span>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+
+        {% for rr in room_rows %}
+        <div class="cal-room-row" style="--lane-count: {{ rr.lane_count }};">
+          <div class="cal-room-label" style="grid-row: 1 / span {{ rr.lane_count }};">
+            <div class="room-name">{{ rr.room['name'] }}</div>
+            <div class="room-meta">{{ rr.room['unit_type'] }} · {{ rr.room['capacity'] }} pax · RM {{ rr.room['nightly_rate'] }}</div>
+          </div>
+
+          {% for d in days %}
+            <button
+              type="button"
+              class="cal-cell {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}"
+              style="grid-column: {{ loop.index + 1 }}; grid-row: 1 / span {{ rr.lane_count }};"
+              data-add-booking="true"
+              data-room-id="{{ rr.room['id'] }}"
+              data-date="{{ d.iso }}"
+              title="Add booking in {{ rr.room['name'] }} starting {{ d.iso }}"
+              aria-label="Add booking in {{ rr.room['name'] }} on {{ d.iso }}"
+            ></button>
+          {% endfor %}
+
+          {% for b in rr.bookings %}
+            <button
+              type="button"
+              class="booking-bar status-{{ b.status }} source-{{ b.source_slug }} {% if b.deposit_status == 'unpaid' %}is-unpaid{% endif %} {% if b.continues_left %}cont-left{% endif %} {% if b.continues_right %}cont-right{% endif %}"
+              style="grid-column: {{ b.col_start }} / {{ b.col_end }}; grid-row: {{ b.lane }};"
+              data-booking-inspect="true"
+              data-booking-id="{{ b.id }}"
+              data-guest-name="{{ b.guest_name }}"
+              data-guest-phone="{{ b.guest_phone }}"
+              data-room-name="{{ b.room_name }}"
+              data-check-in="{{ b.check_in }}"
+              data-check-out="{{ b.check_out }}"
+              data-nights="{{ b.nights }}"
+              data-source="{{ b.source }}"
+              data-status="{{ b.status }}"
+              data-deposit="{{ b.deposit_status }}"
+              data-notes="{{ b.notes }}"
+              data-created-at="{{ b.created_at_formatted }}"
+              data-overlaps-request="{{ 'true' if b.overlaps_other_request else 'false' }}"
+              data-whatsapp-url="{{ b.whatsapp_status_url }}"
+              title="{{ b.guest_name }} ({{ b.source }} · {{ b.status }} · Deposit {{ b.deposit_status }})"
+            >
+              <span class="bar-name">{{ b.guest_name }}</span>
+              <span class="bar-meta">
+                {{ b.source }}{% if b.status == 'pending' %} · Pending{% endif %}{% if b.deposit_status == 'unpaid' %} · Unpaid{% endif %}
+              </span>
+            </button>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Phone (< 700px): 14-day list of day cards (no horizontal scrolling) -->
+    <div class="cal-mobile-days" aria-label="14-day schedule list">
+      {% for d in mobile_days %}
+      <article class="mobile-day-card {% if d.is_today %}is-today{% endif %} {% if d.is_weekend %}is-weekend{% endif %}">
+        <div class="mobile-day-head">
+          <div class="mobile-day-title">
+            <strong>{{ d.full_label }}</strong>
+            {% if d.is_today %}<span class="today-tag">Today</span>{% endif %}
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            data-add-booking="true"
+            data-room-id="{{ rooms[0]['id'] }}"
+            data-date="{{ d.iso }}"
+          >+ Add</button>
+        </div>
+
+        {% if d.units_with_stays %}
+          <div class="mobile-day-units">
+            {% for entry in d.units_with_stays %}
+              <div class="mobile-unit-row">
+                <div class="mobile-unit-name">{{ entry.room['name'] }}</div>
+                <div class="mobile-unit-stays">
+                  {% for b in entry.stays %}
+                    <button
+                      type="button"
+                      class="mobile-stay-chip status-{{ b.status }} source-{{ b.source_slug }} {% if b.deposit_status == 'unpaid' %}is-unpaid{% endif %}"
+                      data-booking-inspect="true"
+                      data-booking-id="{{ b.id }}"
+                      data-guest-name="{{ b.guest_name }}"
+                      data-guest-phone="{{ b.guest_phone }}"
+                      data-room-name="{{ b.room_name }}"
+                      data-check-in="{{ b.check_in }}"
+                      data-check-out="{{ b.check_out }}"
+                      data-nights="{{ b.nights }}"
+                      data-source="{{ b.source }}"
+                      data-status="{{ b.status }}"
+                      data-deposit="{{ b.deposit_status }}"
+                      data-notes="{{ b.notes }}"
+                      data-created-at="{{ b.created_at_formatted }}"
+                      data-overlaps-request="{{ 'true' if b.overlaps_other_request else 'false' }}"
+                      data-whatsapp-url="{{ b.whatsapp_status_url }}"
+                    >
+                      <span class="mobile-stay-guest">{{ b.guest_name }}</span>
+                      <span class="mobile-stay-meta">
+                        {{ b.source }}{% if b.status == 'pending' %} · Pending{% endif %}{% if b.deposit_status == 'unpaid' %} · Unpaid{% endif %}
+                      </span>
+                    </button>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <button
+            type="button"
+            class="mobile-day-free"
+            data-add-booking="true"
+            data-room-id="{{ rooms[0]['id'] }}"
+            data-date="{{ d.iso }}"
+          >
+            <span class="pill pill-emerald">Free</span>
+            <span class="muted small">Tap to add booking</span>
+          </button>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  {% endif %}
 </section>
 
 <section class="card list-card" aria-label="Upcoming and pending bookings">
@@ -168,6 +356,7 @@
           <a class="btn btn-wa btn-sm" href="{{ b['whatsapp_status_url'] }}" target="_blank" rel="noopener">WhatsApp Status Link</a>
           <form method="post" action="{{ url_for('host_update_deposit', booking_id=b['id']) }}" class="inline-form">
             <input type="hidden" name="current_month" value="{{ month_param }}">
+            <input type="hidden" name="current_start" value="{{ start_param }}">
             <input type="hidden" name="deposit_status" value="{{ 'unpaid' if b['deposit_status'] == 'paid' else 'paid' }}">
             <button type="submit" class="btn btn-ghost btn-sm">
               {{ 'Mark Unpaid' if b['deposit_status'] == 'paid' else 'Mark Paid' }}
@@ -176,10 +365,12 @@
           {% if b['status'] == 'pending' %}
             <form method="post" action="{{ url_for('host_confirm_booking', booking_id=b['id']) }}" class="inline-form">
               <input type="hidden" name="current_month" value="{{ month_param }}">
+              <input type="hidden" name="current_start" value="{{ start_param }}">
               <button type="submit" class="btn btn-primary btn-sm">Confirm</button>
             </form>
             <form method="post" action="{{ url_for('host_decline_booking', booking_id=b['id']) }}" class="inline-form">
               <input type="hidden" name="current_month" value="{{ month_param }}">
+              <input type="hidden" name="current_start" value="{{ start_param }}">
               <button type="submit" class="btn btn-danger-outline btn-sm">Decline</button>
             </form>
           {% endif %}
@@ -215,6 +406,7 @@
 
     <form method="post" action="{{ url_for('create_booking') }}" class="stack-form" id="manualBookingForm">
       <input type="hidden" name="current_month" value="{{ month_param }}">
+      <input type="hidden" name="current_start" value="{{ start_param }}">
 
       <label class="field">
         <span>Unit</span>
@@ -340,6 +532,7 @@
       <a class="btn btn-wa" id="detailWhatsAppLink" target="_blank" rel="noopener">WhatsApp Status Link</a>
       <form method="post" id="detailDepositForm" class="inline-form">
         <input type="hidden" name="current_month" value="{{ month_param }}">
+        <input type="hidden" name="current_start" value="{{ start_param }}">
         <input type="hidden" name="deposit_status" id="detailDepositNextValue" value="paid">
         <button type="submit" class="btn btn-outline" id="detailDepositBtn">Mark Paid</button>
       </form>
@@ -348,10 +541,12 @@
     <div class="modal-actions modal-actions-split" id="detailPendingActions" hidden>
       <form method="post" id="detailDeclineForm" class="inline-form">
         <input type="hidden" name="current_month" value="{{ month_param }}">
+        <input type="hidden" name="current_start" value="{{ start_param }}">
         <button type="submit" class="btn btn-danger-outline">Decline</button>
       </form>
       <form method="post" id="detailConfirmForm" class="inline-form">
         <input type="hidden" name="current_month" value="{{ month_param }}">
+        <input type="hidden" name="current_start" value="{{ start_param }}">
         <button type="submit" class="btn btn-primary">Confirm Booking</button>
       </form>
     </div>
