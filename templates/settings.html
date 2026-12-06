@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+
+{% block header_actions %}
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('host_calendar') }}">&larr; Calendar</a>
+{% endblock %}
+
+{% block content %}
+<section class="settings-wrap">
+  <div class="card settings-card">
+    <div class="section-head">
+      <div>
+        <span class="pill pill-emerald">Host Settings</span>
+        <h1>Deposit Details &amp; House Rules</h1>
+        <p class="muted small">Shown on a guest's private status page after you confirm their booking.</p>
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="alert alert-error" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('host_settings') }}" class="stack-form" id="settingsForm">
+      <label class="field">
+        <span>Host WhatsApp Number</span>
+        <input
+          type="tel"
+          name="whatsapp_number"
+          id="settingsWhatsapp"
+          value="{{ form_values['whatsapp_number'] }}"
+          placeholder="e.g. +60198881234"
+          required
+        >
+        <small class="muted">Guests use this for the "Message Host on WhatsApp" button (Malaysian number, 9–12 digits).</small>
+      </label>
+      <p class="field-hint error-text" id="settingsPhoneWarning" hidden>
+        Please enter a valid Malaysian phone number (9 to 12 digits, e.g. 0123456789 or +60123456789).
+      </p>
+
+      <div class="form-grid-2">
+        <label class="field">
+          <span>Deposit Amount</span>
+          <input
+            type="text"
+            name="deposit_amount"
+            value="{{ form_values['deposit_amount'] }}"
+            placeholder="e.g. 50% of total stay (min. RM 100)"
+            required
+          >
+        </label>
+
+        <label class="field">
+          <span>Bank / E-wallet Name</span>
+          <input
+            type="text"
+            name="deposit_bank"
+            value="{{ form_values['deposit_bank'] }}"
+            placeholder="e.g. Maybank / DuitNow"
+            required
+          >
+        </label>
+      </div>
+
+      <label class="field">
+        <span>Account Number &amp; Holder Name</span>
+        <input
+          type="text"
+          name="deposit_account"
+          value="{{ form_values['deposit_account'] }}"
+          placeholder="e.g. 5101-2345-6789 (Demo Homestay Sabah)"
+          required
+        >
+      </label>
+
+      <label class="field">
+        <span>How to Send Payment Proof</span>
+        <textarea
+          name="deposit_instructions"
+          rows="2"
+          placeholder="e.g. Transfer deposit within 24 hours and send receipt via WhatsApp."
+        >{{ form_values['deposit_instructions'] }}</textarea>
+      </label>
+
+      <label class="field">
+        <span>House Rules</span>
+        <textarea
+          name="house_rules"
+          rows="4"
+          placeholder="Check-in/out times, quiet hours, smoking policy..."
+          required
+        >{{ form_values['house_rules'] }}</textarea>
+      </label>
+
+      <div class="modal-actions">
+        <a class="btn btn-ghost" href="{{ url_for('host_calendar') }}">Back to Calendar</a>
+        <button type="submit" class="btn btn-primary">Save Settings</button>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const input = document.getElementById("settingsWhatsapp");
+  const warn = document.getElementById("settingsPhoneWarning");
+  const form = document.getElementById("settingsForm");
+  if (!input || !warn || !form) return;
+
+  function validMyPhone(raw) {
+    const cleaned = (raw || "").trim().replace(/[\s-]+/g, "");
+    if (!/^\+?\d+$/.test(cleaned)) return false;
+    const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
+    if (digits.length < 9 || digits.length > 12) return false;
+    if (cleaned.startsWith("+")) return cleaned.startsWith("+60");
+    return cleaned.startsWith("0") || cleaned.startsWith("60");
+  }
+
+  function check() {
+    const ok = validMyPhone(input.value);
+    warn.hidden = ok;
+    return ok;
+  }
+
+  input.addEventListener("input", check);
+  form.addEventListener("submit", (e) => {
+    if (!check()) e.preventDefault();
+  });
+})();
+</script>
+{% endblock %}

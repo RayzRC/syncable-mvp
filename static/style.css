@@ -1118,3 +1118,143 @@ body {
   border-color: #34d399 !important;
   color: #064e3b !important;
 }
+
+/* Stage 3 & fixes: WhatsApp buttons, language switch, status page, settings, overlap note */
+.guest-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.request-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.badge-overlap {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.booking-actions-row {
+  flex-wrap: wrap;
+}
+
+.btn-wa {
+  background: #16a34a;
+  color: #fff;
+  border-color: #15803d;
+}
+
+.btn-wa:hover {
+  background: #15803d;
+}
+
+.lang-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.lang-btn {
+  padding: 6px 11px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  color: var(--muted);
+}
+
+.lang-btn.is-active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.hide-xs {
+  display: none;
+}
+
+@media (min-width: 520px) {
+  .hide-xs {
+    display: inline-block;
+  }
+}
+
+.field textarea {
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.95rem;
+  font-family: inherit;
+  color: var(--text);
+  background: #fff;
+  resize: vertical;
+}
+
+.field textarea:focus {
+  outline: 2px solid rgba(20, 108, 67, 0.25);
+  border-color: var(--primary);
+}
+
+.settings-wrap,
+.status-wrap {
+  max-width: 680px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-card,
+.status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-card h1,
+.status-card h1 {
+  margin: 6px 0 4px;
+  font-size: 1.3rem;
+}
+
+.status-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.status-desc {
+  margin: 0;
+  color: var(--text);
+}
+
+.status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.status-actions > .btn {
+  flex: 1 1 200px;
+}
+
+.pill-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.house-rules-body {
+  margin: 0;
+  white-space: pre-line;
+}

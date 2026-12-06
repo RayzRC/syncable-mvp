@@ -26,7 +26,10 @@
     <span class="muted small">Public Guest Booking Page:</span>
     <code>/h/{{ homestay['slug'] }}</code>
   </div>
-  <a class="btn btn-outline btn-sm" href="{{ url_for('public_homestay', slug=homestay['slug']) }}" target="_blank" rel="noopener">Open Guest Page &rarr;</a>
+  <div class="guest-link-actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('host_settings') }}">Settings</a>
+    <a class="btn btn-outline btn-sm" href="{{ url_for('public_homestay', slug=homestay['slug']) }}" target="_blank" rel="noopener">Open Guest Page &rarr;</a>
+  </div>
 </div>
 
 <section class="card calendar-card">
@@ -102,6 +105,9 @@
             data-status="{{ b.status }}"
             data-deposit="{{ b.deposit_status }}"
             data-notes="{{ b.notes }}"
+            data-created-at="{{ b.created_at_formatted }}"
+            data-overlaps-request="{{ 'true' if b.overlaps_other_request else 'false' }}"
+            data-whatsapp-url="{{ b.whatsapp_status_url }}"
             title="{{ b.guest_name }} ({{ b.source }} · {{ b.status }})"
           >
             <span class="bar-name">{{ b.guest_name }}</span>
@@ -141,11 +147,27 @@
           <span>{{ b['check_in'] }} &rarr; {{ b['check_out'] }}</span>
           <span class="host-phone">Tel: {{ b['guest_phone'] }}</span>
         </div>
+        {% if b['status'] == 'pending' %}
+          <div class="request-meta-row">
+            <span class="muted small">Requested on {{ b['created_at_formatted'] }}</span>
+            {% if b['overlaps_other_request'] %}
+              <span class="badge badge-overlap">Overlaps with another request</span>
+            {% endif %}
+          </div>
+        {% endif %}
         {% if b['notes'] %}
           <p class="booking-notes">{{ b['notes'] }}</p>
         {% endif %}
-        {% if b['status'] == 'pending' %}
-          <div class="booking-actions-row">
+        <div class="booking-actions-row">
+          <a class="btn btn-wa btn-sm" href="{{ b['whatsapp_status_url'] }}" target="_blank" rel="noopener">WhatsApp Status Link</a>
+          <form method="post" action="{{ url_for('host_update_deposit', booking_id=b['id']) }}" class="inline-form">
+            <input type="hidden" name="current_month" value="{{ month_param }}">
+            <input type="hidden" name="deposit_status" value="{{ 'unpaid' if b['deposit_status'] == 'paid' else 'paid' }}">
+            <button type="submit" class="btn btn-ghost btn-sm">
+              {{ 'Mark Unpaid' if b['deposit_status'] == 'paid' else 'Mark Paid' }}
+            </button>
+          </form>
+          {% if b['status'] == 'pending' %}
             <form method="post" action="{{ url_for('host_confirm_booking', booking_id=b['id']) }}" class="inline-form">
               <input type="hidden" name="current_month" value="{{ month_param }}">
               <button type="submit" class="btn btn-primary btn-sm">Confirm</button>
@@ -154,8 +176,8 @@
               <input type="hidden" name="current_month" value="{{ month_param }}">
               <button type="submit" class="btn btn-danger-outline btn-sm">Decline</button>
             </form>
-          </div>
-        {% endif %}
+          {% endif %}
+        </div>
       </article>
       {% endfor %}
     </div>
@@ -198,7 +220,7 @@
 
         <label class="field">
           <span>Guest Phone (Host only)</span>
-          <input type="tel" name="guest_phone" value="{{ form_data['guest_phone'] }}" placeholder="e.g. +60198887766" required>
+          <input type="tel" name="guest_phone" id="bookingGuestPhone" value="{{ form_data['guest_phone'] }}" placeholder="e.g. 0123456789 or +60123456789" required>
         </label>
       </div>
 
@@ -248,6 +270,7 @@
       </label>
 
       <p class="field-hint error-text" id="clientDateWarning" hidden>Check-out date must be after check-in date.</p>
+      <p class="field-hint error-text" id="clientPhoneWarning" hidden>Please enter a valid Malaysian phone number (9 to 12 digits, e.g. 0123456789 or +60123456789).</p>
 
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="cancelAddBookingBtn">Cancel</button>
@@ -285,11 +308,27 @@
         <dt>Status &amp; Deposit</dt>
         <dd id="detailStatus"></dd>
       </div>
+      <div class="detail-full" id="detailRequestedWrap">
+        <dt>Requested on</dt>
+        <dd id="detailRequestedAt"></dd>
+      </div>
+      <div class="detail-full" id="detailOverlapWrap" hidden>
+        <span class="badge badge-overlap">Overlaps with another request</span>
+      </div>
       <div class="detail-full" id="detailNotesWrap">
         <dt>Notes</dt>
         <dd id="detailNotes"></dd>
       </div>
     </dl>
+
+    <div class="modal-actions modal-actions-split">
+      <a class="btn btn-wa" id="detailWhatsAppLink" target="_blank" rel="noopener">WhatsApp Status Link</a>
+      <form method="post" id="detailDepositForm" class="inline-form">
+        <input type="hidden" name="current_month" value="{{ month_param }}">
+        <input type="hidden" name="deposit_status" id="detailDepositNextValue" value="paid">
+        <button type="submit" class="btn btn-outline" id="detailDepositBtn">Mark Paid</button>
+      </form>
+    </div>
 
     <div class="modal-actions modal-actions-split" id="detailPendingActions" hidden>
       <form method="post" id="detailDeclineForm" class="inline-form">

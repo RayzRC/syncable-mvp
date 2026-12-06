@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ booking['homestay_name'] }} · {{ t['booking_status_title'] }}{% endblock %}
+
+{% block topbar %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="{{ url_for('public_homestay', slug=booking['homestay_slug'], lang=lang) }}">
+      <span class="brand-mark">SA</span>
+      <span class="brand-text">
+        <strong>{{ booking['homestay_name'] }}</strong>
+        <small>{{ booking['homestay_location'] }} · {{ t['booking_status_title'] }}</small>
+      </span>
+    </a>
+
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a class="lang-btn {% if lang == 'en' %}is-active{% endif %}" href="{{ url_for('booking_status', token=booking['private_token'], lang='en') }}">EN</a>
+      <a class="lang-btn {% if lang == 'bm' %}is-active{% endif %}" href="{{ url_for('booking_status', token=booking['private_token'], lang='bm') }}">BM</a>
+    </div>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+<section class="status-wrap">
+  {% if is_new_request %}
+    <div class="flash flash-info" role="status">{{ t['new_request_banner'] }}</div>
+  {% endif %}
+
+  <article class="card status-card status-card-{{ booking['status'] }}">
+    <div class="status-card-head">
+      <div>
+        <span class="pill {% if booking['status'] == 'confirmed' %}pill-emerald{% elif booking['status'] == 'pending' %}pill-amber{% else %}pill-danger{% endif %}">
+          {% if booking['status'] == 'confirmed' %}
+            {{ t['status_confirmed'] }}
+          {% elif booking['status'] == 'pending' %}
+            {{ t['status_pending'] }}
+          {% else %}
+            {{ t['status_declined'] }}
+          {% endif %}
+        </span>
+        <h1>{{ booking['room_name'] }}</h1>
+      </div>
+      <span class="badge badge-deposit-{{ booking['deposit_status'] }}">
+        {{ t['deposit_status_label'] }}:
+        {{ t['deposit_paid'] if booking['deposit_status'] == 'paid' else t['deposit_unpaid'] }}
+      </span>
+    </div>
+
+    <p class="status-desc">
+      {% if booking['status'] == 'confirmed' %}
+        {{ t['desc_confirmed'] }}
+      {% elif booking['status'] == 'pending' %}
+        {{ t['desc_pending'] }}
+      {% else %}
+        {{ t['desc_declined'] }}
+      {% endif %}
+    </p>
+
+    <dl class="detail-grid">
+      <div>
+        <dt>{{ t['guest_label'] }}</dt>
+        <dd>{{ booking['guest_name'] }}</dd>
+      </div>
+      <div>
+        <dt>{{ t['dates_label'] }}</dt>
+        <dd>{{ booking['check_in'] }} &rarr; {{ booking['check_out'] }}</dd>
+      </div>
+      <div>
+        <dt>{{ t['nights_label'] }}</dt>
+        <dd>{{ nights }}</dd>
+      </div>
+      <div>
+        <dt>{{ t['requested_on'] }}</dt>
+        <dd>{{ created_at_formatted }}</dd>
+      </div>
+    </dl>
+
+    <div class="status-actions">
+      {% if host_whatsapp_url %}
+        <a class="btn btn-wa" href="{{ host_whatsapp_url }}" target="_blank" rel="noopener">{{ t['chat_host_wa'] }}</a>
+      {% endif %}
+      <a class="btn btn-ghost" href="{{ url_for('public_homestay', slug=booking['homestay_slug'], lang=lang) }}">{{ t['back_to_homestay'] }}</a>
+    </div>
+  </article>
+
+  {% if booking['status'] == 'confirmed' %}
+  <article class="card stack-card">
+    <h2>{{ t['deposit_details_heading'] }}</h2>
+    <dl class="detail-grid">
+      <div>
+        <dt>{{ t['deposit_amount_label'] }}</dt>
+        <dd>{{ booking['deposit_amount'] }}</dd>
+      </div>
+      <div>
+        <dt>{{ t['deposit_bank_label'] }}</dt>
+        <dd>{{ booking['deposit_bank'] }}</dd>
+      </div>
+      <div class="detail-full">
+        <dt>{{ t['deposit_account_label'] }}</dt>
+        <dd>{{ booking['deposit_account'] }}</dd>
+      </div>
+      {% if booking['deposit_instructions'] %}
+      <div class="detail-full">
+        <dt>{{ t['deposit_proof_label'] }}</dt>
+        <dd>{{ booking['deposit_instructions'] }}</dd>
+      </div>
+      {% endif %}
+    </dl>
+  </article>
+
+  <article class="card stack-card">
+    <h2>{{ t['house_rules_heading'] }}</h2>
+    <p class="house-rules-body">{{ booking['house_rules'] }}</p>
+  </article>
+  {% endif %}
+</section>
+{% endblock %}

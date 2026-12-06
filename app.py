@@ -7,11 +7,13 @@ import os
 from datetime import date, datetime, timedelta
 from functools import wraps
 from typing import Any, Callable
+from urllib.parse import quote_plus
 
 from flask import (
     Flask,
     flash,
     g,
+    make_response,
     redirect,
     render_template,
     request,
@@ -23,13 +25,20 @@ from werkzeug.security import check_password_hash
 from db import (
     BOOKING_SOURCES,
     DEPOSIT_STATUSES,
+    canonical_malaysian_phone,
     confirm_booking,
     decline_booking,
+    find_overlapping_pending_ids,
+    format_created_at,
+    get_booking_by_token,
     get_connection,
     init_db,
     parse_iso_date,
+    update_deposit_status,
+    update_homestay_settings,
     validate_and_create_booking,
 )
+from i18n import MONTH_NAMES, WEEKDAYS, get_texts, resolve_lang
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
@@ -100,6 +109,37 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         new_year, new_month_zero = divmod(total, 12)
         return f"{new_year:04d}-{new_month_zero + 1:02d}"
 
+    def _build_whatsapp_url(phone: str, message: str) -> str:
+        digits = canonical_malaysian_phone(phone)
+        if not digits:
+            return ""
+        return f"https://wa.me/{digits}?text={quote_plus(message)}"
+
+    def _get_guest_lang() -> str:
+        raw = (
+            request.args.get("lang")
+            or request.form.get("lang")
+            or request.cookies.get("syncable_lang")
+        )
+        return resolve_lang(raw)
+
+    def _localize_public_error(err: str, lang: str) -> str:
+        if lang != "bm":
+            return err
+        t = get_texts("bm")
+        low = err.lower()
+        if "phone" in low or "digits" in low or "+60" in low:
+            return t["err_phone"]
+        if "past" in low:
+            return t["err_past"]
+        if "after check-in" in low:
+            return t["err_order"]
+        if "already booked" in low:
+            return t["err_conflict"]
+        if "same phone number already exists" in low or "pending request" in low:
+            return t["err_duplicate"]
+        return err
+
     def _build_calendar_context(
         homestay_id: int,
         year: int,
@@ -153,6 +193,17 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             (homestay_id, month_end_exclusive.isoformat(), month_start.isoformat()),
         ).fetchall()
 
+        overlapping_pending_ids = find_overlapping_pending_ids(db, homestay_id)
+
+        def _host_wa_status_link(row: Any) -> str:
+            status_url = url_for("booking_status", token=row["private_token"], _external=True)
+            msg = (
+                f"Hi {row['guest_name']}, here is your booking status link for "
+                f"{g.homestay['name']} ({row['room_name']}, {row['check_in']} to {row['check_out']}): "
+                f"{status_url}"
+            )
+            return _build_whatsapp_url(row["guest_phone"], msg)
+
         bookings_by_room: dict[int, list[dict[str, Any]]] = {r["id"]: [] for r in rooms}
         for row in month_bookings:
             ci = parse_iso_date(row["check_in"])
@@ -181,6 +232,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     "status": row["status"],
                     "deposit_status": row["deposit_status"],
                     "notes": row["notes"],
+                    "created_at_formatted": format_created_at(row["created_at"]),
+                    "overlaps_other_request": row["status"] == "pending" and row["id"] in overlapping_pending_ids,
+                    "status_url": url_for("booking_status", token=row["private_token"], _external=True),
+                    "whatsapp_status_url": _host_wa_status_link(row),
                     "start_idx": start_idx,
                     "end_idx": end_idx,
                     "col_start": 2 + start_idx,
@@ -215,9 +270,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 }
             )
 
-        # Upcoming / recent bookings list for mobile quick view & pending visibility
+        # Upcoming / recent bookings list: pending requests sorted earliest first
         recent_cutoff = (today - timedelta(days=7)).isoformat()
-        upcoming_bookings = db.execute(
+        upcoming_rows = db.execute(
             """
             SELECT b.*, r.name AS room_name
             FROM bookings b
@@ -227,11 +282,20 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
               AND b.check_out >= ?
             ORDER BY
               CASE WHEN b.status = 'pending' THEN 0 ELSE 1 END,
-              b.check_in,
-              b.id
+              CASE WHEN b.status = 'pending' THEN b.created_at ELSE b.check_in END ASC,
+              b.id ASC
             """,
             (homestay_id, recent_cutoff),
         ).fetchall()
+
+        upcoming_bookings = []
+        for row in upcoming_rows:
+            item = dict(row)
+            item["created_at_formatted"] = format_created_at(row["created_at"])
+            item["overlaps_other_request"] = row["status"] == "pending" and row["id"] in overlapping_pending_ids
+            item["status_url"] = url_for("booking_status", token=row["private_token"], _external=True)
+            item["whatsapp_status_url"] = _host_wa_status_link(row)
+            upcoming_bookings.append(item)
 
         pending_count = sum(1 for b in upcoming_bookings if b["status"] == "pending")
         confirmed_month_count = sum(
@@ -413,9 +477,67 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             flash(f"Declined booking request from {updated['guest_name']}.", "info")
         return redirect(url_for("host_calendar", month=target_month))
 
+    @app.route("/bookings/<int:booking_id>/deposit", methods=["POST"])
+    @login_required
+    def host_update_deposit(booking_id: int):
+        new_status = (request.form.get("deposit_status") or "").strip().lower()
+        updated, err = update_deposit_status(
+            get_db(),
+            homestay_id=g.homestay["id"],
+            booking_id=booking_id,
+            deposit_status=new_status,
+        )
+        target_month = request.form.get("current_month") or date.today().strftime("%Y-%m")
+        if err is not None or updated is None:
+            flash(err or "Could not update deposit status.", "error")
+        else:
+            flash(
+                f"Deposit marked as {updated['deposit_status']} for {updated['guest_name']}.",
+                "success",
+            )
+        return redirect(url_for("host_calendar", month=target_month))
+
+    @app.route("/settings", methods=["GET", "POST"])
+    @login_required
+    def host_settings():
+        error = None
+        form_values = {
+            "whatsapp_number": g.homestay["whatsapp_number"],
+            "deposit_amount": g.homestay["deposit_amount"],
+            "deposit_bank": g.homestay["deposit_bank"],
+            "deposit_account": g.homestay["deposit_account"],
+            "deposit_instructions": g.homestay["deposit_instructions"],
+            "house_rules": g.homestay["house_rules"],
+        }
+
+        if request.method == "POST":
+            form_values = {
+                "whatsapp_number": request.form.get("whatsapp_number", ""),
+                "deposit_amount": request.form.get("deposit_amount", ""),
+                "deposit_bank": request.form.get("deposit_bank", ""),
+                "deposit_account": request.form.get("deposit_account", ""),
+                "deposit_instructions": request.form.get("deposit_instructions", ""),
+                "house_rules": request.form.get("house_rules", ""),
+            }
+            error = update_homestay_settings(
+                get_db(),
+                homestay_id=g.homestay["id"],
+                **form_values,
+            )
+            if error is None:
+                flash("Homestay deposit details and house rules saved.", "success")
+                return redirect(url_for("host_settings"))
+
+        return render_template(
+            "settings.html",
+            form_values=form_values,
+            error=error,
+        ), (400 if error else 200)
+
     def _build_public_homestay_context(
         homestay: Any,
         *,
+        lang: str = "en",
         selected_room_id: int | None = None,
         year: int | None = None,
         month: int | None = None,
@@ -426,6 +548,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         today = date.today()
         if year is None or month is None:
             year, month = today.year, today.month
+
+        t = get_texts(lang)
 
         rooms = db.execute(
             """
@@ -494,7 +618,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 )
             weeks.append(row_cells)
 
-        month_start = date(year, month, 1)
         default_form = {
             "room_id": str(selected_room_id) if selected_room_id else "",
             "guest_name": "",
@@ -506,17 +629,27 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         if form_data:
             default_form.update(form_data)
 
+        host_wa_url = _build_whatsapp_url(
+            homestay["whatsapp_number"],
+            t["wa_inquiry_prefill"].format(homestay=homestay["name"]),
+        )
+
         return {
+            "lang": lang,
+            "t": t,
+            "month_names": MONTH_NAMES[lang],
+            "weekdays": WEEKDAYS[lang],
             "public_homestay": {
                 "name": homestay["name"],
                 "slug": homestay["slug"],
                 "location": homestay["location"],
             },
+            "host_whatsapp_url": host_wa_url,
             "rooms": rooms,
             "selected_room_id": selected_room_id,
             "weeks": weeks,
             "month_param": f"{year:04d}-{month:02d}",
-            "month_label": month_start.strftime("%B %Y"),
+            "month_label": f"{MONTH_NAMES[lang][month - 1]} {year}",
             "prev_month": _shift_month(year, month, -1),
             "next_month": _shift_month(year, month, 1),
             "today_iso": today.isoformat(),
@@ -528,12 +661,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.route("/h/<slug>", methods=["GET"])
     def public_homestay(slug: str):
         homestay = get_db().execute(
-            "SELECT id, name, slug, location FROM homestays WHERE slug = ?",
+            "SELECT id, name, slug, location, whatsapp_number FROM homestays WHERE slug = ?",
             (slug,),
         ).fetchone()
         if homestay is None:
             return render_template("not_found.html"), 404
 
+        lang = _get_guest_lang()
         raw_room = request.args.get("room_id", "").strip()
         try:
             selected_room_id = int(raw_room) if raw_room else None
@@ -543,40 +677,27 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         year, month = _parse_month_param(request.args.get("month"))
         ctx = _build_public_homestay_context(
             homestay,
+            lang=lang,
             selected_room_id=selected_room_id,
             year=year,
             month=month,
         )
 
-        requested_summary = None
-        if request.args.get("requested") == "1":
-            ci = request.args.get("ci", "")
-            co = request.args.get("co", "")
-            room_match = next(
-                (r for r in ctx["rooms"] if str(r["id"]) == request.args.get("room_id", "")),
-                None,
-            )
-            requested_summary = {
-                "room_name": room_match["name"] if room_match else "Selected room",
-                "check_in": ci,
-                "check_out": co,
-            }
-
-        return render_template(
-            "public_homestay.html",
-            requested_summary=requested_summary,
-            **ctx,
-        )
+        resp = make_response(render_template("public_homestay.html", **ctx))
+        if request.args.get("lang") in ("en", "bm"):
+            resp.set_cookie("syncable_lang", lang, max_age=60 * 60 * 24 * 30, samesite="Lax")
+        return resp
 
     @app.route("/h/<slug>/book", methods=["POST"])
     def public_request_booking(slug: str):
         homestay = get_db().execute(
-            "SELECT id, name, slug, location FROM homestays WHERE slug = ?",
+            "SELECT id, name, slug, location, whatsapp_number FROM homestays WHERE slug = ?",
             (slug,),
         ).fetchone()
         if homestay is None:
             return render_template("not_found.html"), 404
 
+        lang = _get_guest_lang()
         raw_room_id = request.form.get("room_id", "").strip()
         try:
             room_id = int(raw_room_id)
@@ -611,27 +732,69 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             year, month = _parse_month_param(request.form.get("current_month"))
             ctx = _build_public_homestay_context(
                 homestay,
+                lang=lang,
                 selected_room_id=room_id if room_id > 0 else None,
                 year=year,
                 month=month,
                 form_data=form_data,
-                form_error=err or "Could not send booking request.",
+                form_error=_localize_public_error(err or "Could not send booking request.", lang),
             )
-            return render_template("public_homestay.html", requested_summary=None, **ctx), 400
+            return render_template("public_homestay.html", **ctx), 400
 
-        ci_date = parse_iso_date(form_data["check_in"])
-        target_month = ci_date.strftime("%Y-%m") if ci_date else request.form.get("current_month")
-        return redirect(
-            url_for(
-                "public_homestay",
-                slug=slug,
-                room_id=room_id,
-                month=target_month,
-                requested=1,
-                ci=form_data["check_in"],
-                co=form_data["check_out"],
+        token_row = get_db().execute(
+            "SELECT private_token FROM bookings WHERE id = ?",
+            (booking_id,),
+        ).fetchone()
+        resp = make_response(
+            redirect(
+                url_for(
+                    "booking_status",
+                    token=token_row["private_token"],
+                    new=1,
+                    lang=lang,
+                )
             )
         )
+        resp.set_cookie("syncable_lang", lang, max_age=60 * 60 * 24 * 30, samesite="Lax")
+        return resp
+
+    @app.route("/status/<token>", methods=["GET"])
+    def booking_status(token: str):
+        booking = get_booking_by_token(get_db(), token)
+        if booking is None:
+            return render_template("not_found.html"), 404
+
+        lang = _get_guest_lang()
+        t = get_texts(lang)
+
+        ci = parse_iso_date(booking["check_in"])
+        co = parse_iso_date(booking["check_out"])
+        nights = (co - ci).days if (ci and co) else 0
+
+        wa_message = t["wa_status_prefill"].format(
+            homestay=booking["homestay_name"],
+            guest=booking["guest_name"],
+            room=booking["room_name"],
+            check_in=booking["check_in"],
+            check_out=booking["check_out"],
+        )
+        host_wa_url = _build_whatsapp_url(booking["host_whatsapp"], wa_message)
+
+        resp = make_response(
+            render_template(
+                "booking_status.html",
+                booking=booking,
+                nights=nights,
+                created_at_formatted=format_created_at(booking["created_at"]),
+                is_new_request=(request.args.get("new") == "1"),
+                host_whatsapp_url=host_wa_url,
+                lang=lang,
+                t=t,
+            )
+        )
+        if request.args.get("lang") in ("en", "bm"):
+            resp.set_cookie("syncable_lang", lang, max_age=60 * 60 * 24 * 30, samesite="Lax")
+        return resp
 
     return app
 

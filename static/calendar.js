@@ -8,7 +8,9 @@
   const roomSelect = document.getElementById("bookingRoomId");
   const checkInInput = document.getElementById("bookingCheckIn");
   const checkOutInput = document.getElementById("bookingCheckOut");
+  const phoneInput = document.getElementById("bookingGuestPhone");
   const dateWarning = document.getElementById("clientDateWarning");
+  const phoneWarning = document.getElementById("clientPhoneWarning");
   const manualForm = document.getElementById("manualBookingForm");
 
   const detailModal = document.getElementById("bookingDetailModal");
@@ -70,6 +72,32 @@
     });
   });
 
+  function isValidMalaysianPhone(raw) {
+    const cleaned = (raw || "").trim().replace(/[\s-]+/g, "");
+    if (!/^\+?\d+$/.test(cleaned)) return false;
+    const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
+    if (digits.length < 9 || digits.length > 12) return false;
+    if (cleaned.startsWith("+")) return cleaned.startsWith("+60");
+    return cleaned.startsWith("0") || cleaned.startsWith("60");
+  }
+
+  function validatePhone() {
+    if (!phoneInput || !phoneWarning) return true;
+    const val = phoneInput.value.trim();
+    if (!val) {
+      phoneWarning.hidden = true;
+      return true;
+    }
+    const ok = isValidMalaysianPhone(val);
+    phoneWarning.hidden = ok;
+    return ok;
+  }
+
+  if (phoneInput) {
+    phoneInput.addEventListener("input", validatePhone);
+    phoneInput.addEventListener("blur", validatePhone);
+  }
+
   if (checkInInput) {
     checkInInput.addEventListener("change", () => {
       if (checkInInput.value && (!checkOutInput.value || checkOutInput.value <= checkInInput.value)) {
@@ -83,7 +111,9 @@
   }
   if (manualForm) {
     manualForm.addEventListener("submit", (e) => {
-      if (!validateDates()) {
+      const datesOk = validateDates();
+      const phoneOk = validatePhone();
+      if (!datesOk || !phoneOk) {
         e.preventDefault();
       }
     });
@@ -110,10 +140,44 @@
       notesWrap.hidden = true;
     }
 
+    const reqAt = (btn.dataset.createdAt || "").trim();
+    const reqWrap = document.getElementById("detailRequestedWrap");
+    const reqEl = document.getElementById("detailRequestedAt");
+    if (reqWrap && reqEl) {
+      if (reqAt) {
+        reqEl.textContent = reqAt;
+        reqWrap.hidden = false;
+      } else {
+        reqWrap.hidden = true;
+      }
+    }
+
+    const overlapWrap = document.getElementById("detailOverlapWrap");
+    if (overlapWrap) {
+      overlapWrap.hidden = btn.dataset.overlapsRequest !== "true";
+    }
+
+    const waLink = document.getElementById("detailWhatsAppLink");
+    if (waLink) {
+      const waUrl = btn.dataset.whatsappUrl || "";
+      waLink.href = waUrl || "#";
+      waLink.hidden = !waUrl;
+    }
+
+    const depositForm = document.getElementById("detailDepositForm");
+    const depositNextVal = document.getElementById("detailDepositNextValue");
+    const depositBtn = document.getElementById("detailDepositBtn");
+    const bookingId = btn.dataset.bookingId;
+    if (depositForm && depositNextVal && depositBtn && bookingId) {
+      depositForm.action = `/bookings/${bookingId}/deposit`;
+      const isPaid = btn.dataset.deposit === "paid";
+      depositNextVal.value = isPaid ? "unpaid" : "paid";
+      depositBtn.textContent = isPaid ? "Mark Unpaid" : "Mark Paid";
+    }
+
     const pendingActions = document.getElementById("detailPendingActions");
     const confirmForm = document.getElementById("detailConfirmForm");
     const declineForm = document.getElementById("detailDeclineForm");
-    const bookingId = btn.dataset.bookingId;
     if (pendingActions && confirmForm && declineForm) {
       if (btn.dataset.status === "pending" && bookingId) {
         confirmForm.action = `/bookings/${bookingId}/confirm`;

@@ -96,10 +96,12 @@ Then open **http://127.0.0.1:5000** in your browser (or open from your phone on 
 
 ---
 
-## Public Guest Page
+## Public Guest & Status Pages
 
-Each homestay has a public guest booking page (no login required):
+Each homestay has a public guest booking page and private token-based status links (with an **EN / BM** language switch):
 - **Demo Homestay guest link**: `http://127.0.0.1:5000/h/demo-homestay`
+- **Private guest status link**: `http://127.0.0.1:5000/status/<private_token>` (shown automatically after a guest submits a request, and shareable by the host via WhatsApp)
+- **Host settings page**: `http://127.0.0.1:5000/settings` (edit WhatsApp number, deposit details, and house rules)
 
 ---
 
@@ -107,4 +109,4 @@ Each homestay has a public guest booking page (no login required):
 
 - **Stage 1 (Done)**: Host login, one unified mobile-first calendar for all rooms, manual booking with source label & date/overlap validation, and Demo Homestay seed data.
 - **Stage 2 (Done)**: Public guest page per homestay showing free dates and sending `pending` booking requests, host Confirm/Decline controls with overlap blocking, and host-only guest phone visibility.
-- **Stage 3 (Planned)**: Private guest status link (deposit details + house rules after confirmation), deposit paid/unpaid toggle, WhatsApp button, and BM/English toggle.
+- **Stage 3 (Done)**: Earliest-first pending queue with `Requested on` timestamps and overlap notes, Malaysian phone validation (client + server), duplicate pending request protection, private guest status page (`/status/<token>`), editable deposit details & house rules (`/settings`), deposit paid/unpaid toggle, two-way WhatsApp buttons, and BM / English switch on guest pages.

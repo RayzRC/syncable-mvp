@@ -1,6 +1,8 @@
 (function () {
   const rangesScript = document.getElementById("confirmedRangesData");
   const confirmedByRoom = rangesScript ? JSON.parse(rangesScript.textContent || "{}") : {};
+  const i18nScript = document.getElementById("publicI18nData");
+  const i18n = i18nScript ? JSON.parse(i18nScript.textContent || "{}") : {};
 
   const grid = document.getElementById("pubCalGrid");
   const monthLabel = document.getElementById("pubMonthLabel");
@@ -8,8 +10,10 @@
   const roomSelect = document.getElementById("pubRoomSelect");
   const checkInInput = document.getElementById("pubCheckIn");
   const checkOutInput = document.getElementById("pubCheckOut");
+  const phoneInput = document.getElementById("pubGuestPhone");
   const rangeError = document.getElementById("pubRangeError");
   const form = document.getElementById("publicBookingForm");
+  const submitBtn = document.getElementById("pubSubmitBtn");
   const prevBtn = document.getElementById("pubPrevMonth");
   const nextBtn = document.getElementById("pubNextMonth");
 
@@ -19,7 +23,7 @@
   let visibleMonth = grid.dataset.month; // YYYY-MM
   let pickStage = "checkin";
 
-  const MONTH_NAMES = [
+  const MONTH_NAMES = i18n.monthNames || [
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
   ];
@@ -32,6 +36,15 @@
   function rangeHasConflict(roomId, ci, co) {
     const spans = confirmedByRoom[String(roomId)] || [];
     return spans.some((s) => s.check_in < co && s.check_out > ci);
+  }
+
+  function isValidMalaysianPhone(raw) {
+    const cleaned = (raw || "").trim().replace(/[\s-]+/g, "");
+    if (!/^\+?\d+$/.test(cleaned)) return false;
+    const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
+    if (digits.length < 9 || digits.length > 12) return false;
+    if (cleaned.startsWith("+")) return cleaned.startsWith("+60");
+    return cleaned.startsWith("0") || cleaned.startsWith("60");
   }
 
   function showRangeError(msg) {
@@ -67,7 +80,6 @@
 
     const firstDay = new Date(Date.UTC(y, m - 1, 1));
     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    // Monday=0 .. Sunday=6
     const startOffset = (firstDay.getUTCDay() + 6) % 7;
 
     const ci = checkInInput.value;
@@ -97,7 +109,6 @@
         btn.classList.add("is-past");
         btn.disabled = true;
       } else if (isBooked) {
-        // Allow tapping a booked day ONLY as a same-day check-out when check-in is already picked
         const canBeTurnoverCheckout =
           pickStage === "checkout" &&
           ci &&
@@ -107,21 +118,21 @@
         if (canBeTurnoverCheckout) {
           btn.classList.add("is-booked", "is-checkout-candidate");
           const small = document.createElement("small");
-          small.textContent = "Out OK";
+          small.textContent = i18n.cellOutOk || "Out OK";
           btn.appendChild(small);
           btn.addEventListener("click", () => onDayTap(iso, true));
         } else {
           btn.classList.add("is-booked");
           btn.disabled = true;
           const small = document.createElement("small");
-          small.textContent = "Booked";
+          small.textContent = i18n.cellBooked || "Booked";
           btn.appendChild(small);
         }
       } else {
         btn.classList.add("is-free");
         if (iso === todayIso) btn.classList.add("is-today");
         const small = document.createElement("small");
-        small.textContent = "Free";
+        small.textContent = i18n.cellFree || "Free";
         btn.appendChild(small);
         btn.addEventListener("click", () => onDayTap(iso, false));
       }
@@ -153,7 +164,7 @@
 
     const ci = checkInInput.value;
     if (rangeHasConflict(roomId, ci, iso)) {
-      showRangeError("Those dates cross an unavailable night. Please pick consecutive free dates.");
+      showRangeError(i18n.errCross || "Those dates cross an unavailable night.");
       checkInInput.value = isBookedDay ? "" : iso;
       checkOutInput.value = "";
       pickStage = isBookedDay ? "checkin" : "checkout";
@@ -174,7 +185,7 @@
     showRangeError("");
     if (checkInInput.value && checkOutInput.value) {
       if (rangeHasConflict(roomId, checkInInput.value, checkOutInput.value)) {
-        showRangeError("Selected dates are not available in this room. Please choose free dates.");
+        showRangeError(i18n.errConflict || "Selected dates are not available in this room.");
       }
     }
     renderCalendar();
@@ -196,22 +207,29 @@
     });
   });
 
-  function validateManualInputs() {
+  function validateForm() {
     const ci = checkInInput.value;
     const co = checkOutInput.value;
     const roomId = roomSelect.value;
     showRangeError("");
 
     if (ci && ci < todayIso) {
-      showRangeError("Check-in date cannot be in the past.");
+      showRangeError(i18n.errPast || "Check-in date cannot be in the past.");
       return false;
     }
     if (ci && co && co <= ci) {
-      showRangeError("Check-out date must be after check-in date.");
+      showRangeError(i18n.errOrder || "Check-out date must be after check-in date.");
       return false;
     }
     if (ci && co && rangeHasConflict(roomId, ci, co)) {
-      showRangeError("Selected dates overlap an already booked stay in this room.");
+      showRangeError(i18n.errConflict || "Selected dates overlap an already booked stay in this room.");
+      return false;
+    }
+    if (phoneInput && !isValidMalaysianPhone(phoneInput.value)) {
+      showRangeError(
+        i18n.errPhone ||
+          "Please enter a valid Malaysian phone number (9 to 12 digits, e.g. 0123456789 or +60123456789)."
+      );
       return false;
     }
     return true;
@@ -224,19 +242,29 @@
         checkOutInput.value = nextDay;
       }
     }
-    validateManualInputs();
+    validateForm();
     renderCalendar();
   });
 
   checkOutInput.addEventListener("change", () => {
-    validateManualInputs();
+    validateForm();
     renderCalendar();
   });
 
+  if (phoneInput) {
+    phoneInput.addEventListener("blur", () => {
+      if (phoneInput.value.trim()) validateForm();
+    });
+  }
+
   if (form) {
     form.addEventListener("submit", (e) => {
-      if (!validateManualInputs()) {
+      if (!validateForm()) {
         e.preventDefault();
+        return;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
       }
     });
   }

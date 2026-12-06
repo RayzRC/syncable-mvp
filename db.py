@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from werkzeug.security import generate_password_hash
@@ -13,6 +14,17 @@ from werkzeug.security import generate_password_hash
 BOOKING_SOURCES = ("Agoda", "Airbnb", "WhatsApp", "Walk-in", "Direct")
 BOOKING_STATUSES = ("pending", "confirmed", "declined")
 DEPOSIT_STATUSES = ("paid", "unpaid")
+SABAH_TZ = timezone(timedelta(hours=8))
+
+DEFAULT_DEMO_SETTINGS = {
+    "whatsapp_number": "+60198881234",
+    "deposit_amount": "50% of total stay (min. RM 100)",
+    "deposit_bank": "Maybank / DuitNow",
+    "deposit_account": "5101-2345-6789 (Demo Homestay Sabah)",
+    "deposit_instructions": "Transfer the deposit within 24 hours and send your payment receipt via WhatsApp.",
+    "deposit_details": "50% deposit via Maybank / DuitNow 5101-2345-6789 (Demo Homestay Sabah)",
+    "house_rules": "Check-in 2:00 PM, Check-out 12:00 PM. No smoking indoors. Quiet hours after 10:00 PM.",
+}
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS homestays (
@@ -24,6 +36,10 @@ CREATE TABLE IF NOT EXISTS homestays (
     password_hash TEXT NOT NULL,
     whatsapp_number TEXT NOT NULL DEFAULT '',
     deposit_details TEXT NOT NULL DEFAULT '',
+    deposit_amount TEXT NOT NULL DEFAULT '',
+    deposit_bank TEXT NOT NULL DEFAULT '',
+    deposit_account TEXT NOT NULL DEFAULT '',
+    deposit_instructions TEXT NOT NULL DEFAULT '',
     house_rules TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -62,6 +78,71 @@ CREATE INDEX IF NOT EXISTS idx_bookings_room_status_dates
 """
 
 
+def now_sabah_iso() -> str:
+    """Return current Sabah time (UTC+8) formatted as YYYY-MM-DD HH:MM:SS."""
+    return datetime.now(SABAH_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def format_created_at(raw: str | None) -> str:
+    """Format stored timestamp into a readable '06 Dec 2026, 2:53 PM' string."""
+    if not raw:
+        return ""
+    text = raw.strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            dt = datetime.strptime(text[:19], fmt)
+            hour_12 = dt.hour % 12 or 12
+            ampm = "AM" if dt.hour < 12 else "PM"
+            return f"{dt.strftime('%d %b %Y')}, {hour_12}:{dt.minute:02d} {ampm}"
+        except ValueError:
+            continue
+    return text
+
+
+def validate_malaysian_phone(raw: str) -> tuple[str | None, str | None]:
+    """Validate and normalize a Malaysian phone number.
+
+    Removes spaces and dashes, allows optional leading '+', requires 9 to 12 digits
+    with a valid Malaysian prefix (0..., 60..., or +60...).
+    """
+    cleaned = re.sub(r"[\s-]+", "", (raw or "").strip())
+    if not cleaned:
+        return None, "Phone number is required."
+    if not re.fullmatch(r"\+?\d+", cleaned):
+        return (
+            None,
+            "Phone number must contain digits only (optional + at the start, e.g. 0123456789 or +60123456789).",
+        )
+    digits = cleaned.lstrip("+")
+    if not (9 <= len(digits) <= 12):
+        return (
+            None,
+            "Please enter a valid Malaysian phone number (9 to 12 digits, e.g. 0123456789 or +60123456789).",
+        )
+    if cleaned.startswith("+"):
+        if not cleaned.startswith("+60"):
+            return (
+                None,
+                "International format must start with +60 (e.g. +60123456789).",
+            )
+    elif not (cleaned.startswith("0") or cleaned.startswith("60")):
+        return (
+            None,
+            "Malaysian phone numbers must start with 0, 60, or +60 (e.g. 0123456789).",
+        )
+    return cleaned, None
+
+
+def canonical_malaysian_phone(phone: str) -> str:
+    """Convert normalized Malaysian phone to 60... digits for WhatsApp and matching."""
+    cleaned = re.sub(r"[\s-]+", "", (phone or "").strip())
+    if cleaned.startswith("+"):
+        cleaned = cleaned[1:]
+    if cleaned.startswith("0"):
+        return "60" + cleaned[1:]
+    return cleaned
+
+
 def get_connection(db_path: str) -> sqlite3.Connection:
     """Open a SQLite connection with foreign keys and Row factory enabled."""
     parent = os.path.dirname(db_path)
@@ -73,11 +154,48 @@ def get_connection(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_schema_migrations(conn: sqlite3.Connection) -> None:
+    """Safely add new Stage 3 columns to existing databases."""
+    cols = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(homestays)").fetchall()
+    }
+    new_cols = {
+        "deposit_amount": "TEXT NOT NULL DEFAULT ''",
+        "deposit_bank": "TEXT NOT NULL DEFAULT ''",
+        "deposit_account": "TEXT NOT NULL DEFAULT ''",
+        "deposit_instructions": "TEXT NOT NULL DEFAULT ''",
+    }
+    for col_name, col_def in new_cols.items():
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE homestays ADD COLUMN {col_name} {col_def};")
+
+    # Backfill demo homestay structured deposit fields if blank
+    conn.execute(
+        """
+        UPDATE homestays
+        SET deposit_amount = CASE WHEN deposit_amount = '' THEN ? ELSE deposit_amount END,
+            deposit_bank = CASE WHEN deposit_bank = '' THEN ? ELSE deposit_bank END,
+            deposit_account = CASE WHEN deposit_account = '' THEN ? ELSE deposit_account END,
+            deposit_instructions = CASE WHEN deposit_instructions = '' THEN ? ELSE deposit_instructions END
+        WHERE slug = 'demo-homestay'
+        """,
+        (
+            DEFAULT_DEMO_SETTINGS["deposit_amount"],
+            DEFAULT_DEMO_SETTINGS["deposit_bank"],
+            DEFAULT_DEMO_SETTINGS["deposit_account"],
+            DEFAULT_DEMO_SETTINGS["deposit_instructions"],
+        ),
+    )
+    conn.commit()
+
+
 def init_db(db_path: str, seed: bool = True) -> None:
-    """Create tables and optionally seed Demo Homestay data if empty."""
+    """Create tables, run lightweight migrations, and optionally seed Demo Homestay."""
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        _ensure_schema_migrations(conn)
         conn.commit()
         if seed:
             seed_demo_data(conn)
@@ -98,8 +216,10 @@ def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) ->
         """
         INSERT INTO homestays (
             name, slug, location, host_email, password_hash,
-            whatsapp_number, deposit_details, house_rules
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            whatsapp_number, deposit_details,
+            deposit_amount, deposit_bank, deposit_account, deposit_instructions,
+            house_rules
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             "Demo Homestay",
@@ -107,9 +227,13 @@ def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) ->
             "Kundasang, Sabah",
             "host@demohomestay.my",
             generate_password_hash("sabah123"),
-            "+60198881234",
-            "50% deposit via DuitNow / Maybank 5101-2345-6789 (Demo Homestay Sabah)",
-            "Check-in 2:00 PM, Check-out 12:00 PM. No smoking indoors. Quiet hours after 10:00 PM.",
+            DEFAULT_DEMO_SETTINGS["whatsapp_number"],
+            DEFAULT_DEMO_SETTINGS["deposit_details"],
+            DEFAULT_DEMO_SETTINGS["deposit_amount"],
+            DEFAULT_DEMO_SETTINGS["deposit_bank"],
+            DEFAULT_DEMO_SETTINGS["deposit_account"],
+            DEFAULT_DEMO_SETTINGS["deposit_instructions"],
+            DEFAULT_DEMO_SETTINGS["house_rules"],
         ),
     )
     homestay_id = cur.lastrowid
@@ -147,14 +271,16 @@ def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) ->
         (room_ids[2], "Razif Omar", "+60149998877", d(9), d(12), "Agoda", "confirmed", "unpaid", "Late check-in ~8pm"),
     ]
 
-    for room_id, guest_name, guest_phone, check_in, check_out, source, status, deposit_status, notes in bookings_seed:
+    now_dt = datetime.now(SABAH_TZ)
+    for idx, (room_id, guest_name, guest_phone, check_in, check_out, source, status, deposit_status, notes) in enumerate(bookings_seed):
+        created_ts = (now_dt - timedelta(hours=len(bookings_seed) - idx)).strftime("%Y-%m-%d %H:%M:%S")
         cur.execute(
             """
             INSERT INTO bookings (
                 homestay_id, room_id, guest_name, guest_phone,
                 check_in, check_out, source, status, deposit_status,
-                private_token, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                private_token, notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 homestay_id,
@@ -168,6 +294,7 @@ def seed_demo_data(conn: sqlite3.Connection, anchor_date: date | None = None) ->
                 deposit_status,
                 secrets.token_urlsafe(16),
                 notes,
+                created_ts,
             ),
         )
 
@@ -211,6 +338,60 @@ def find_overlapping_confirmed_booking(
     return conn.execute(query, params).fetchone()
 
 
+def find_duplicate_pending_request(
+    conn: sqlite3.Connection,
+    *,
+    room_id: int,
+    check_in: str,
+    check_out: str,
+    guest_phone: str,
+) -> sqlite3.Row | None:
+    """Return an existing pending request for the same room, dates, and guest phone."""
+    target_canon = canonical_malaysian_phone(guest_phone)
+    rows = conn.execute(
+        """
+        SELECT id, guest_phone, private_token
+        FROM bookings
+        WHERE room_id = ?
+          AND status = 'pending'
+          AND check_in = ?
+          AND check_out = ?
+        """,
+        (room_id, check_in, check_out),
+    ).fetchall()
+    for row in rows:
+        if canonical_malaysian_phone(row["guest_phone"]) == target_canon:
+            return row
+    return None
+
+
+def find_overlapping_pending_ids(
+    conn: sqlite3.Connection,
+    homestay_id: int,
+) -> set[int]:
+    """Return IDs of pending bookings that overlap another pending booking in the same room."""
+    rows = conn.execute(
+        """
+        SELECT id, room_id, check_in, check_out
+        FROM bookings
+        WHERE homestay_id = ?
+          AND status = 'pending'
+        """,
+        (homestay_id,),
+    ).fetchall()
+    overlapping: set[int] = set()
+    for i, a in enumerate(rows):
+        for b in rows[i + 1 :]:
+            if (
+                a["room_id"] == b["room_id"]
+                and a["check_in"] < b["check_out"]
+                and a["check_out"] > b["check_in"]
+            ):
+                overlapping.add(int(a["id"]))
+                overlapping.add(int(b["id"]))
+    return overlapping
+
+
 def validate_and_create_booking(
     conn: sqlite3.Connection,
     *,
@@ -226,18 +407,19 @@ def validate_and_create_booking(
     notes: str = "",
     public_mode: bool = False,
 ) -> tuple[int | None, str | None]:
-    """Validate booking fields, date order, and confirmed overlaps, then insert.
+    """Validate booking fields, Malaysian phone, date order, duplicates, and overlaps.
 
     Returns (booking_id, None) on success or (None, error_message) on validation error.
     """
     guest_name = (guest_name or "").strip()
-    guest_phone = (guest_phone or "").strip()
     notes = (notes or "").strip()
 
     if not guest_name:
         return None, "Guest name is required."
-    if not guest_phone:
-        return None, "Guest phone number is required."
+
+    normalized_phone, phone_err = validate_malaysian_phone(guest_phone)
+    if phone_err is not None or normalized_phone is None:
+        return None, phone_err or "Invalid Malaysian phone number."
 
     room = conn.execute(
         "SELECT id, name FROM rooms WHERE id = ? AND homestay_id = ?",
@@ -286,19 +468,33 @@ def validate_and_create_booking(
             f"({conflict['check_in']} to {conflict['check_out']}) in {room['name']}.",
         )
 
+    if status == "pending":
+        duplicate = find_duplicate_pending_request(
+            conn,
+            room_id=room_id,
+            check_in=check_in.isoformat(),
+            check_out=check_out.isoformat(),
+            guest_phone=normalized_phone,
+        )
+        if duplicate is not None:
+            return (
+                None,
+                "A pending request for this room and dates with the same phone number already exists.",
+            )
+
     cur = conn.execute(
         """
         INSERT INTO bookings (
             homestay_id, room_id, guest_name, guest_phone,
             check_in, check_out, source, status, deposit_status,
-            private_token, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            private_token, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             homestay_id,
             room_id,
             guest_name,
-            guest_phone,
+            normalized_phone,
             check_in.isoformat(),
             check_out.isoformat(),
             source,
@@ -306,6 +502,7 @@ def validate_and_create_booking(
             deposit_status,
             secrets.token_urlsafe(16),
             notes,
+            now_sabah_iso(),
         ),
     )
     conn.commit()
@@ -401,3 +598,124 @@ def decline_booking(
         (booking_id, homestay_id),
     ).fetchone()
     return updated, None
+
+
+def update_deposit_status(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    booking_id: int,
+    deposit_status: str,
+) -> tuple[sqlite3.Row | None, str | None]:
+    """Update deposit status ('paid' or 'unpaid') for a homestay's booking."""
+    if deposit_status not in DEPOSIT_STATUSES:
+        return None, "Invalid deposit status."
+    booking = conn.execute(
+        """
+        SELECT b.*, r.name AS room_name
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        WHERE b.id = ? AND b.homestay_id = ?
+        """,
+        (booking_id, homestay_id),
+    ).fetchone()
+    if booking is None:
+        return None, "Booking not found."
+
+    conn.execute(
+        "UPDATE bookings SET deposit_status = ? WHERE id = ? AND homestay_id = ?",
+        (deposit_status, booking_id, homestay_id),
+    )
+    conn.commit()
+    updated = conn.execute(
+        """
+        SELECT b.*, r.name AS room_name
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        WHERE b.id = ? AND b.homestay_id = ?
+        """,
+        (booking_id, homestay_id),
+    ).fetchone()
+    return updated, None
+
+
+def update_homestay_settings(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    whatsapp_number: str,
+    deposit_amount: str,
+    deposit_bank: str,
+    deposit_account: str,
+    deposit_instructions: str,
+    house_rules: str,
+) -> str | None:
+    """Validate and save homestay WhatsApp, deposit details, and house rules."""
+    normalized_wa, wa_err = validate_malaysian_phone(whatsapp_number)
+    if wa_err is not None or normalized_wa is None:
+        return wa_err or "Invalid WhatsApp number."
+
+    deposit_amount = (deposit_amount or "").strip()
+    deposit_bank = (deposit_bank or "").strip()
+    deposit_account = (deposit_account or "").strip()
+    deposit_instructions = (deposit_instructions or "").strip()
+    house_rules = (house_rules or "").strip()
+
+    if not deposit_amount or not deposit_bank or not deposit_account:
+        return "Deposit amount, bank/e-wallet name, and account number are required."
+    if not house_rules:
+        return "House rules cannot be empty."
+
+    summary_details = f"{deposit_amount} via {deposit_bank} {deposit_account}"
+    conn.execute(
+        """
+        UPDATE homestays
+        SET whatsapp_number = ?,
+            deposit_amount = ?,
+            deposit_bank = ?,
+            deposit_account = ?,
+            deposit_instructions = ?,
+            deposit_details = ?,
+            house_rules = ?
+        WHERE id = ?
+        """,
+        (
+            normalized_wa,
+            deposit_amount,
+            deposit_bank,
+            deposit_account,
+            deposit_instructions,
+            summary_details,
+            house_rules,
+            homestay_id,
+        ),
+    )
+    conn.commit()
+    return None
+
+
+def get_booking_by_token(conn: sqlite3.Connection, token: str) -> sqlite3.Row | None:
+    """Fetch a booking by its private token along with room and homestay details."""
+    if not token:
+        return None
+    return conn.execute(
+        """
+        SELECT b.*,
+               r.name AS room_name,
+               r.nightly_rate AS room_rate,
+               h.name AS homestay_name,
+               h.slug AS homestay_slug,
+               h.location AS homestay_location,
+               h.whatsapp_number AS host_whatsapp,
+               h.deposit_amount,
+               h.deposit_bank,
+               h.deposit_account,
+               h.deposit_instructions,
+               h.house_rules
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        JOIN homestays h ON h.id = b.homestay_id
+        WHERE b.private_token = ?
+        """,
+        (token,),
+    ).fetchone()

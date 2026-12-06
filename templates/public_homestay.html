@@ -1,41 +1,36 @@
 {% extends "base.html" %}
-{% block title %}{{ public_homestay['name'] }} · Book a Stay{% endblock %}
+{% block title %}{{ public_homestay['name'] }} · {{ t['guest_booking'] }}{% endblock %}
 
 {% block topbar %}
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="{{ url_for('public_homestay', slug=public_homestay['slug']) }}">
+    <a class="brand" href="{{ url_for('public_homestay', slug=public_homestay['slug'], lang=lang) }}">
       <span class="brand-mark">SA</span>
       <span class="brand-text">
         <strong>{{ public_homestay['name'] }}</strong>
-        <small>{{ public_homestay['location'] }} · Guest Booking</small>
+        <small>{{ public_homestay['location'] }} · {{ t['guest_booking'] }}</small>
       </span>
     </a>
-    <span class="pill pill-emerald">Free Dates</span>
+
+    <div class="topbar-actions">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <a class="lang-btn {% if lang == 'en' %}is-active{% endif %}" href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=month_param, lang='en') }}">EN</a>
+        <a class="lang-btn {% if lang == 'bm' %}is-active{% endif %}" href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=month_param, lang='bm') }}">BM</a>
+      </div>
+      <span class="pill pill-emerald hide-xs">{{ t['free_dates_pill'] }}</span>
+    </div>
   </div>
 </header>
 {% endblock %}
 
 {% block content %}
-{% if requested_summary %}
-<section class="card confirm-banner" role="status" aria-live="polite">
-  <span class="pill pill-amber">Request Sent · Pending</span>
-  <h1>Thank you! Your booking request is pending.</h1>
-  <p>
-    We received your request for <strong>{{ requested_summary['room_name'] }}</strong>
-    from <strong>{{ requested_summary['check_in'] }}</strong> to <strong>{{ requested_summary['check_out'] }}</strong>.
-    The host will review and confirm your dates shortly.
-  </p>
-</section>
-{% endif %}
-
 <section class="public-layout">
   <!-- Step 1: Room Selection + Availability Calendar -->
   <div class="public-main">
     <section class="card stack-card">
       <div class="section-head">
-        <h2>1. Pick a Room</h2>
-        <span class="muted small">Tap a room to check its free dates</span>
+        <h2>{{ t['pick_room_heading'] }}</h2>
+        <span class="muted small">{{ t['pick_room_hint'] }}</span>
       </div>
 
       <div class="room-picker-grid" id="roomPickerGrid">
@@ -49,9 +44,9 @@
         >
           <div class="room-choice-top">
             <strong>{{ r['name'] }}</strong>
-            <span class="room-rate">RM {{ r['nightly_rate'] }}/night</span>
+            <span class="room-rate">RM {{ r['nightly_rate'] }}/{{ t['per_night'] }}</span>
           </div>
-          <div class="muted small">{{ r['description'] }} · Max {{ r['capacity'] }} guests</div>
+          <div class="muted small">{{ r['description'] }} · {{ t['max'] }} {{ r['capacity'] }} {{ t['guests_unit'] }}</div>
         </button>
         {% endfor %}
       </div>
@@ -63,31 +58,31 @@
           <a
             class="btn btn-ghost btn-sm"
             id="pubPrevMonth"
-            href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=prev_month) }}"
+            href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=prev_month, lang=lang) }}"
             data-month-shift="-1"
-          >&larr; Prev</a>
+          >&larr; {{ t['prev'] }}</a>
           <h2 class="cal-title" id="pubMonthLabel">{{ month_label }}</h2>
           <a
             class="btn btn-ghost btn-sm"
             id="pubNextMonth"
-            href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=next_month) }}"
+            href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=next_month, lang=lang) }}"
             data-month-shift="1"
-          >Next &rarr;</a>
+          >{{ t['next'] }} &rarr;</a>
         </div>
       </div>
 
       <div class="cal-legend">
-        <span class="legend-item"><span class="swatch swatch-free"></span> Free night</span>
-        <span class="legend-item"><span class="swatch swatch-booked"></span> Unavailable</span>
-        <span class="legend-item"><span class="swatch swatch-selected"></span> Your stay</span>
+        <span class="legend-item"><span class="swatch swatch-free"></span> {{ t['free_night'] }}</span>
+        <span class="legend-item"><span class="swatch swatch-booked"></span> {{ t['unavailable'] }}</span>
+        <span class="legend-item"><span class="swatch swatch-selected"></span> {{ t['your_stay'] }}</span>
       </div>
 
-      <p class="muted small no-margin" id="pubPickHint">
-        Tap a <strong>green free date</strong> for Check-in, then tap a later date for Check-out (same-day check-out on a booked morning is allowed).
-      </p>
+      <p class="muted small no-margin" id="pubPickHint">{{ t['pick_dates_hint'] }}</p>
 
       <div class="pub-cal-weekdays" aria-hidden="true">
-        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+        {% for wk in weekdays %}
+          <span>{{ wk }}</span>
+        {% endfor %}
       </div>
 
       <div class="pub-cal-grid" id="pubCalGrid" data-month="{{ month_param }}" data-today="{{ today_iso }}">
@@ -102,7 +97,7 @@
             {% elif cell.is_booked %}
               <button type="button" class="pub-day is-booked" disabled aria-label="{{ cell.iso }} unavailable">
                 <span>{{ cell.day }}</span>
-                <small>Booked</small>
+                <small>{{ t['cell_booked'] }}</small>
               </button>
             {% else %}
               <button
@@ -112,7 +107,7 @@
                 aria-label="{{ cell.iso }} free"
               >
                 <span>{{ cell.day }}</span>
-                <small>Free</small>
+                <small>{{ t['cell_free'] }}</small>
               </button>
             {% endif %}
           {% endfor %}
@@ -125,8 +120,8 @@
   <aside class="public-side">
     <section class="card stack-card">
       <div class="section-head">
-        <h2>2. Request Booking</h2>
-        <span class="pill pill-amber">Pending until confirmed</span>
+        <h2>{{ t['request_heading'] }}</h2>
+        <span class="pill pill-amber">{{ t['pending_until_confirmed'] }}</span>
       </div>
 
       {% if form_error %}
@@ -137,13 +132,14 @@
 
       <form method="post" action="{{ url_for('public_request_booking', slug=public_homestay['slug']) }}" class="stack-form" id="publicBookingForm">
         <input type="hidden" name="current_month" id="pubCurrentMonth" value="{{ month_param }}">
+        <input type="hidden" name="lang" value="{{ lang }}">
 
         <label class="field">
-          <span>Room</span>
+          <span>{{ t['room_label'] }}</span>
           <select name="room_id" id="pubRoomSelect" required>
             {% for r in rooms %}
               <option value="{{ r['id'] }}" {% if form_data['room_id']|string == r['id']|string %}selected{% endif %}>
-                {{ r['name'] }} (RM {{ r['nightly_rate'] }}/night)
+                {{ r['name'] }} (RM {{ r['nightly_rate'] }}/{{ t['per_night'] }})
               </option>
             {% endfor %}
           </select>
@@ -151,32 +147,36 @@
 
         <div class="form-grid-2">
           <label class="field">
-            <span>Check-in</span>
+            <span>{{ t['check_in'] }}</span>
             <input type="date" name="check_in" id="pubCheckIn" min="{{ today_iso }}" value="{{ form_data['check_in'] }}" required>
           </label>
           <label class="field">
-            <span>Check-out</span>
+            <span>{{ t['check_out'] }}</span>
             <input type="date" name="check_out" id="pubCheckOut" min="{{ today_iso }}" value="{{ form_data['check_out'] }}" required>
           </label>
         </div>
 
         <label class="field">
-          <span>Your Name</span>
-          <input type="text" name="guest_name" value="{{ form_data['guest_name'] }}" placeholder="e.g. Amirah Rosli" required>
+          <span>{{ t['your_name'] }}</span>
+          <input type="text" name="guest_name" value="{{ form_data['guest_name'] }}" placeholder="{{ t['your_name_ph'] }}" required>
         </label>
 
         <label class="field">
-          <span>WhatsApp / Phone Number</span>
-          <input type="tel" name="guest_phone" value="{{ form_data['guest_phone'] }}" placeholder="e.g. +60198887766" required>
-          <small class="muted">Shared privately with the host only.</small>
+          <span>{{ t['phone_label'] }}</span>
+          <input type="tel" name="guest_phone" id="pubGuestPhone" value="{{ form_data['guest_phone'] }}" placeholder="{{ t['phone_ph'] }}" required>
+          <small class="muted">{{ t['phone_hint'] }}</small>
         </label>
 
         <label class="field">
-          <span>Message for Host (optional)</span>
-          <input type="text" name="notes" value="{{ form_data['notes'] }}" placeholder="e.g. Arriving around 3pm, 2 guests">
+          <span>{{ t['notes_label'] }}</span>
+          <input type="text" name="notes" value="{{ form_data['notes'] }}" placeholder="{{ t['notes_ph'] }}">
         </label>
 
-        <button type="submit" class="btn btn-primary btn-block">Send Booking Request</button>
+        <button type="submit" class="btn btn-primary btn-block" id="pubSubmitBtn">{{ t['send_request'] }}</button>
+
+        {% if host_whatsapp_url %}
+          <a class="btn btn-wa btn-block" href="{{ host_whatsapp_url }}" target="_blank" rel="noopener">{{ t['chat_host_wa'] }}</a>
+        {% endif %}
       </form>
     </section>
   </aside>
@@ -185,5 +185,16 @@
 
 {% block scripts %}
 <script id="confirmedRangesData" type="application/json">{{ confirmed_by_room | tojson }}</script>
+<script id="publicI18nData" type="application/json">{{ {
+  "monthNames": month_names,
+  "cellFree": t['cell_free'],
+  "cellBooked": t['cell_booked'],
+  "cellOutOk": t['cell_out_ok'],
+  "errPhone": t['err_phone'],
+  "errPast": t['err_past'],
+  "errOrder": t['err_order'],
+  "errConflict": t['err_conflict'],
+  "errCross": t['err_cross']
+} | tojson }}</script>
 <script src="{{ url_for('static', filename='public_guest.js') }}"></script>
 {% endblock %}
