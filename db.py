@@ -224,6 +224,7 @@ def validate_and_create_booking(
     status: str = "confirmed",
     deposit_status: str = "unpaid",
     notes: str = "",
+    public_mode: bool = False,
 ) -> tuple[int | None, str | None]:
     """Validate booking fields, date order, and confirmed overlaps, then insert.
 
@@ -249,29 +250,41 @@ def validate_and_create_booking(
     check_out = parse_iso_date(check_out_str)
     if check_in is None or check_out is None:
         return None, "Please enter valid check-in and check-out dates (YYYY-MM-DD)."
+    if public_mode and check_in < date.today():
+        return None, "Check-in date cannot be in the past."
     if check_out <= check_in:
         return None, "Check-out date must be after check-in date."
 
-    if source not in BOOKING_SOURCES:
-        return None, f"Invalid booking source. Choose one of: {', '.join(BOOKING_SOURCES)}."
-    if status not in ("confirmed", "pending"):
-        return None, "Manual booking status must be confirmed or pending."
-    if deposit_status not in DEPOSIT_STATUSES:
-        return None, "Deposit status must be paid or unpaid."
+    if public_mode:
+        source = "Direct"
+        status = "pending"
+        deposit_status = "unpaid"
+    else:
+        if source not in BOOKING_SOURCES:
+            return None, f"Invalid booking source. Choose one of: {', '.join(BOOKING_SOURCES)}."
+        if status not in ("confirmed", "pending"):
+            return None, "Manual booking status must be confirmed or pending."
+        if deposit_status not in DEPOSIT_STATUSES:
+            return None, "Deposit status must be paid or unpaid."
 
-    if status == "confirmed":
-        conflict = find_overlapping_confirmed_booking(
-            conn,
-            room_id=room_id,
-            check_in=check_in.isoformat(),
-            check_out=check_out.isoformat(),
-        )
-        if conflict is not None:
+    # Confirmed bookings block the room; any overlapping request or booking is refused.
+    conflict = find_overlapping_confirmed_booking(
+        conn,
+        room_id=room_id,
+        check_in=check_in.isoformat(),
+        check_out=check_out.isoformat(),
+    )
+    if conflict is not None:
+        if public_mode:
             return (
                 None,
-                f"Dates overlap with confirmed booking for {conflict['guest_name']} "
-                f"({conflict['check_in']} to {conflict['check_out']}) in {room['name']}.",
+                f"Sorry, {room['name']} is already booked for part of those dates. Please pick free dates.",
             )
+        return (
+            None,
+            f"Dates overlap with confirmed booking for {conflict['guest_name']} "
+            f"({conflict['check_in']} to {conflict['check_out']}) in {room['name']}.",
+        )
 
     cur = conn.execute(
         """
@@ -297,3 +310,94 @@ def validate_and_create_booking(
     )
     conn.commit()
     return int(cur.lastrowid), None
+
+
+def confirm_booking(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    booking_id: int,
+) -> tuple[sqlite3.Row | None, str | None]:
+    """Confirm a pending booking if it does not overlap any confirmed booking on that room."""
+    booking = conn.execute(
+        """
+        SELECT b.*, r.name AS room_name
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        WHERE b.id = ? AND b.homestay_id = ?
+        """,
+        (booking_id, homestay_id),
+    ).fetchone()
+    if booking is None:
+        return None, "Booking not found."
+    if booking["status"] == "confirmed":
+        return booking, None
+    if booking["status"] == "declined":
+        return None, "Declined bookings cannot be confirmed."
+
+    conflict = find_overlapping_confirmed_booking(
+        conn,
+        room_id=booking["room_id"],
+        check_in=booking["check_in"],
+        check_out=booking["check_out"],
+        exclude_booking_id=booking_id,
+    )
+    if conflict is not None:
+        return (
+            None,
+            f"Cannot confirm {booking['guest_name']}: dates overlap with confirmed booking "
+            f"for {conflict['guest_name']} ({conflict['check_in']} to {conflict['check_out']}) "
+            f"in {booking['room_name']}.",
+        )
+
+    conn.execute(
+        "UPDATE bookings SET status = 'confirmed' WHERE id = ? AND homestay_id = ?",
+        (booking_id, homestay_id),
+    )
+    conn.commit()
+    updated = conn.execute(
+        """
+        SELECT b.*, r.name AS room_name
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        WHERE b.id = ? AND b.homestay_id = ?
+        """,
+        (booking_id, homestay_id),
+    ).fetchone()
+    return updated, None
+
+
+def decline_booking(
+    conn: sqlite3.Connection,
+    *,
+    homestay_id: int,
+    booking_id: int,
+) -> tuple[sqlite3.Row | None, str | None]:
+    """Decline a booking request so its dates remain open."""
+    booking = conn.execute(
+        """
+        SELECT b.*, r.name AS room_name
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        WHERE b.id = ? AND b.homestay_id = ?
+        """,
+        (booking_id, homestay_id),
+    ).fetchone()
+    if booking is None:
+        return None, "Booking not found."
+
+    conn.execute(
+        "UPDATE bookings SET status = 'declined' WHERE id = ? AND homestay_id = ?",
+        (booking_id, homestay_id),
+    )
+    conn.commit()
+    updated = conn.execute(
+        """
+        SELECT b.*, r.name AS room_name
+        FROM bookings b
+        JOIN rooms r ON r.id = b.room_id
+        WHERE b.id = ? AND b.homestay_id = ?
+        """,
+        (booking_id, homestay_id),
+    ).fetchone()
+    return updated, None

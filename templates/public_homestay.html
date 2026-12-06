@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block title %}{{ public_homestay['name'] }} · Book a Stay{% endblock %}
+
+{% block topbar %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="{{ url_for('public_homestay', slug=public_homestay['slug']) }}">
+      <span class="brand-mark">SA</span>
+      <span class="brand-text">
+        <strong>{{ public_homestay['name'] }}</strong>
+        <small>{{ public_homestay['location'] }} · Guest Booking</small>
+      </span>
+    </a>
+    <span class="pill pill-emerald">Free Dates</span>
+  </div>
+</header>
+{% endblock %}
+
+{% block content %}
+{% if requested_summary %}
+<section class="card confirm-banner" role="status" aria-live="polite">
+  <span class="pill pill-amber">Request Sent · Pending</span>
+  <h1>Thank you! Your booking request is pending.</h1>
+  <p>
+    We received your request for <strong>{{ requested_summary['room_name'] }}</strong>
+    from <strong>{{ requested_summary['check_in'] }}</strong> to <strong>{{ requested_summary['check_out'] }}</strong>.
+    The host will review and confirm your dates shortly.
+  </p>
+</section>
+{% endif %}
+
+<section class="public-layout">
+  <!-- Step 1: Room Selection + Availability Calendar -->
+  <div class="public-main">
+    <section class="card stack-card">
+      <div class="section-head">
+        <h2>1. Pick a Room</h2>
+        <span class="muted small">Tap a room to check its free dates</span>
+      </div>
+
+      <div class="room-picker-grid" id="roomPickerGrid">
+        {% for r in rooms %}
+        <button
+          type="button"
+          class="room-choice {% if r['id'] == selected_room_id %}is-selected{% endif %}"
+          data-room-choice="true"
+          data-room-id="{{ r['id'] }}"
+          data-room-name="{{ r['name'] }}"
+        >
+          <div class="room-choice-top">
+            <strong>{{ r['name'] }}</strong>
+            <span class="room-rate">RM {{ r['nightly_rate'] }}/night</span>
+          </div>
+          <div class="muted small">{{ r['description'] }} · Max {{ r['capacity'] }} guests</div>
+        </button>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card stack-card">
+      <div class="cal-toolbar">
+        <div class="cal-nav">
+          <a
+            class="btn btn-ghost btn-sm"
+            id="pubPrevMonth"
+            href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=prev_month) }}"
+            data-month-shift="-1"
+          >&larr; Prev</a>
+          <h2 class="cal-title" id="pubMonthLabel">{{ month_label }}</h2>
+          <a
+            class="btn btn-ghost btn-sm"
+            id="pubNextMonth"
+            href="{{ url_for('public_homestay', slug=public_homestay['slug'], room_id=selected_room_id, month=next_month) }}"
+            data-month-shift="1"
+          >Next &rarr;</a>
+        </div>
+      </div>
+
+      <div class="cal-legend">
+        <span class="legend-item"><span class="swatch swatch-free"></span> Free night</span>
+        <span class="legend-item"><span class="swatch swatch-booked"></span> Unavailable</span>
+        <span class="legend-item"><span class="swatch swatch-selected"></span> Your stay</span>
+      </div>
+
+      <p class="muted small no-margin" id="pubPickHint">
+        Tap a <strong>green free date</strong> for Check-in, then tap a later date for Check-out (same-day check-out on a booked morning is allowed).
+      </p>
+
+      <div class="pub-cal-weekdays" aria-hidden="true">
+        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+      </div>
+
+      <div class="pub-cal-grid" id="pubCalGrid" data-month="{{ month_param }}" data-today="{{ today_iso }}">
+        {% for week in weeks %}
+          {% for cell in week %}
+            {% if cell is none %}
+              <div class="pub-day is-empty"></div>
+            {% elif cell.is_past %}
+              <button type="button" class="pub-day is-past" disabled aria-label="{{ cell.iso }} past">
+                <span>{{ cell.day }}</span>
+              </button>
+            {% elif cell.is_booked %}
+              <button type="button" class="pub-day is-booked" disabled aria-label="{{ cell.iso }} unavailable">
+                <span>{{ cell.day }}</span>
+                <small>Booked</small>
+              </button>
+            {% else %}
+              <button
+                type="button"
+                class="pub-day is-free {% if cell.is_today %}is-today{% endif %}"
+                data-free-date="{{ cell.iso }}"
+                aria-label="{{ cell.iso }} free"
+              >
+                <span>{{ cell.day }}</span>
+                <small>Free</small>
+              </button>
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <!-- Step 2: Request Form -->
+  <aside class="public-side">
+    <section class="card stack-card">
+      <div class="section-head">
+        <h2>2. Request Booking</h2>
+        <span class="pill pill-amber">Pending until confirmed</span>
+      </div>
+
+      {% if form_error %}
+        <div class="alert alert-error" role="alert">{{ form_error }}</div>
+      {% endif %}
+
+      <div class="alert alert-error" id="pubRangeError" hidden role="alert"></div>
+
+      <form method="post" action="{{ url_for('public_request_booking', slug=public_homestay['slug']) }}" class="stack-form" id="publicBookingForm">
+        <input type="hidden" name="current_month" id="pubCurrentMonth" value="{{ month_param }}">
+
+        <label class="field">
+          <span>Room</span>
+          <select name="room_id" id="pubRoomSelect" required>
+            {% for r in rooms %}
+              <option value="{{ r['id'] }}" {% if form_data['room_id']|string == r['id']|string %}selected{% endif %}>
+                {{ r['name'] }} (RM {{ r['nightly_rate'] }}/night)
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <div class="form-grid-2">
+          <label class="field">
+            <span>Check-in</span>
+            <input type="date" name="check_in" id="pubCheckIn" min="{{ today_iso }}" value="{{ form_data['check_in'] }}" required>
+          </label>
+          <label class="field">
+            <span>Check-out</span>
+            <input type="date" name="check_out" id="pubCheckOut" min="{{ today_iso }}" value="{{ form_data['check_out'] }}" required>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Your Name</span>
+          <input type="text" name="guest_name" value="{{ form_data['guest_name'] }}" placeholder="e.g. Amirah Rosli" required>
+        </label>
+
+        <label class="field">
+          <span>WhatsApp / Phone Number</span>
+          <input type="tel" name="guest_phone" value="{{ form_data['guest_phone'] }}" placeholder="e.g. +60198887766" required>
+          <small class="muted">Shared privately with the host only.</small>
+        </label>
+
+        <label class="field">
+          <span>Message for Host (optional)</span>
+          <input type="text" name="notes" value="{{ form_data['notes'] }}" placeholder="e.g. Arriving around 3pm, 2 guests">
+        </label>
+
+        <button type="submit" class="btn btn-primary btn-block">Send Booking Request</button>
+      </form>
+    </section>
+  </aside>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script id="confirmedRangesData" type="application/json">{{ confirmed_by_room | tojson }}</script>
+<script src="{{ url_for('static', filename='public_guest.js') }}"></script>
+{% endblock %}

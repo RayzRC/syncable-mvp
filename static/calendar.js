@@ -110,6 +110,20 @@
       notesWrap.hidden = true;
     }
 
+    const pendingActions = document.getElementById("detailPendingActions");
+    const confirmForm = document.getElementById("detailConfirmForm");
+    const declineForm = document.getElementById("detailDeclineForm");
+    const bookingId = btn.dataset.bookingId;
+    if (pendingActions && confirmForm && declineForm) {
+      if (btn.dataset.status === "pending" && bookingId) {
+        confirmForm.action = `/bookings/${bookingId}/confirm`;
+        declineForm.action = `/bookings/${bookingId}/decline`;
+        pendingActions.hidden = false;
+      } else {
+        pendingActions.hidden = true;
+      }
+    }
+
     detailModal.hidden = false;
   }
 

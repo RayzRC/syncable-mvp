@@ -23,6 +23,8 @@ from werkzeug.security import check_password_hash
 from db import (
     BOOKING_SOURCES,
     DEPOSIT_STATUSES,
+    confirm_booking,
+    decline_booking,
     get_connection,
     init_db,
     parse_iso_date,
@@ -373,6 +375,263 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             "success",
         )
         return redirect(url_for("host_calendar", month=target_month))
+
+    @app.route("/bookings/<int:booking_id>/confirm", methods=["POST"])
+    @login_required
+    def host_confirm_booking(booking_id: int):
+        updated, err = confirm_booking(
+            get_db(),
+            homestay_id=g.homestay["id"],
+            booking_id=booking_id,
+        )
+        target_month = request.form.get("current_month") or date.today().strftime("%Y-%m")
+        if err is not None or updated is None:
+            flash(err or "Could not confirm booking.", "error")
+        else:
+            ci_date = parse_iso_date(updated["check_in"])
+            if ci_date and not request.form.get("current_month"):
+                target_month = ci_date.strftime("%Y-%m")
+            flash(
+                f"Confirmed booking for {updated['guest_name']} "
+                f"({updated['check_in']} to {updated['check_out']}). Dates are now blocked.",
+                "success",
+            )
+        return redirect(url_for("host_calendar", month=target_month))
+
+    @app.route("/bookings/<int:booking_id>/decline", methods=["POST"])
+    @login_required
+    def host_decline_booking(booking_id: int):
+        updated, err = decline_booking(
+            get_db(),
+            homestay_id=g.homestay["id"],
+            booking_id=booking_id,
+        )
+        target_month = request.form.get("current_month") or date.today().strftime("%Y-%m")
+        if err is not None or updated is None:
+            flash(err or "Could not decline booking.", "error")
+        else:
+            flash(f"Declined booking request from {updated['guest_name']}.", "info")
+        return redirect(url_for("host_calendar", month=target_month))
+
+    def _build_public_homestay_context(
+        homestay: Any,
+        *,
+        selected_room_id: int | None = None,
+        year: int | None = None,
+        month: int | None = None,
+        form_data: dict[str, str] | None = None,
+        form_error: str | None = None,
+    ) -> dict[str, Any]:
+        db = get_db()
+        today = date.today()
+        if year is None or month is None:
+            year, month = today.year, today.month
+
+        rooms = db.execute(
+            """
+            SELECT id, name, description, capacity, nightly_rate
+            FROM rooms
+            WHERE homestay_id = ?
+            ORDER BY sort_order, id
+            """,
+            (homestay["id"],),
+        ).fetchall()
+
+        room_ids = [r["id"] for r in rooms]
+        if selected_room_id not in room_ids:
+            selected_room_id = room_ids[0] if room_ids else None
+
+        # Only fetch anonymous confirmed date spans — never guest names or phones.
+        confirmed_rows = db.execute(
+            """
+            SELECT room_id, check_in, check_out
+            FROM bookings
+            WHERE homestay_id = ?
+              AND status = 'confirmed'
+              AND check_out >= ?
+            ORDER BY check_in
+            """,
+            (homestay["id"], today.isoformat()),
+        ).fetchall()
+
+        confirmed_by_room: dict[str, list[dict[str, str]]] = {str(rid): [] for rid in room_ids}
+        for row in confirmed_rows:
+            rid_key = str(row["room_id"])
+            if rid_key in confirmed_by_room:
+                confirmed_by_room[rid_key].append(
+                    {"check_in": row["check_in"], "check_out": row["check_out"]}
+                )
+
+        # Build 7-column calendar weeks (Mon..Sun) for the selected room and month
+        cal = calendar.Calendar(firstweekday=0)
+        selected_ranges = confirmed_by_room.get(str(selected_room_id), []) if selected_room_id else []
+        parsed_ranges = [
+            (parse_iso_date(rng["check_in"]), parse_iso_date(rng["check_out"]))
+            for rng in selected_ranges
+        ]
+
+        weeks: list[list[dict[str, Any] | None]] = []
+        for week in cal.monthdatescalendar(year, month):
+            row_cells: list[dict[str, Any] | None] = []
+            for d in week:
+                if d.month != month:
+                    row_cells.append(None)
+                    continue
+                is_past = d < today
+                is_booked = any(
+                    ci is not None and co is not None and ci <= d < co
+                    for ci, co in parsed_ranges
+                )
+                row_cells.append(
+                    {
+                        "iso": d.isoformat(),
+                        "day": d.day,
+                        "is_today": d == today,
+                        "is_past": is_past,
+                        "is_booked": is_booked,
+                        "is_free": (not is_past) and (not is_booked),
+                    }
+                )
+            weeks.append(row_cells)
+
+        month_start = date(year, month, 1)
+        default_form = {
+            "room_id": str(selected_room_id) if selected_room_id else "",
+            "guest_name": "",
+            "guest_phone": "",
+            "check_in": "",
+            "check_out": "",
+            "notes": "",
+        }
+        if form_data:
+            default_form.update(form_data)
+
+        return {
+            "public_homestay": {
+                "name": homestay["name"],
+                "slug": homestay["slug"],
+                "location": homestay["location"],
+            },
+            "rooms": rooms,
+            "selected_room_id": selected_room_id,
+            "weeks": weeks,
+            "month_param": f"{year:04d}-{month:02d}",
+            "month_label": month_start.strftime("%B %Y"),
+            "prev_month": _shift_month(year, month, -1),
+            "next_month": _shift_month(year, month, 1),
+            "today_iso": today.isoformat(),
+            "confirmed_by_room": confirmed_by_room,
+            "form_data": default_form,
+            "form_error": form_error,
+        }
+
+    @app.route("/h/<slug>", methods=["GET"])
+    def public_homestay(slug: str):
+        homestay = get_db().execute(
+            "SELECT id, name, slug, location FROM homestays WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+        if homestay is None:
+            return render_template("not_found.html"), 404
+
+        raw_room = request.args.get("room_id", "").strip()
+        try:
+            selected_room_id = int(raw_room) if raw_room else None
+        except ValueError:
+            selected_room_id = None
+
+        year, month = _parse_month_param(request.args.get("month"))
+        ctx = _build_public_homestay_context(
+            homestay,
+            selected_room_id=selected_room_id,
+            year=year,
+            month=month,
+        )
+
+        requested_summary = None
+        if request.args.get("requested") == "1":
+            ci = request.args.get("ci", "")
+            co = request.args.get("co", "")
+            room_match = next(
+                (r for r in ctx["rooms"] if str(r["id"]) == request.args.get("room_id", "")),
+                None,
+            )
+            requested_summary = {
+                "room_name": room_match["name"] if room_match else "Selected room",
+                "check_in": ci,
+                "check_out": co,
+            }
+
+        return render_template(
+            "public_homestay.html",
+            requested_summary=requested_summary,
+            **ctx,
+        )
+
+    @app.route("/h/<slug>/book", methods=["POST"])
+    def public_request_booking(slug: str):
+        homestay = get_db().execute(
+            "SELECT id, name, slug, location FROM homestays WHERE slug = ?",
+            (slug,),
+        ).fetchone()
+        if homestay is None:
+            return render_template("not_found.html"), 404
+
+        raw_room_id = request.form.get("room_id", "").strip()
+        try:
+            room_id = int(raw_room_id)
+        except ValueError:
+            room_id = -1
+
+        form_data = {
+            "room_id": raw_room_id,
+            "guest_name": request.form.get("guest_name", ""),
+            "guest_phone": request.form.get("guest_phone", ""),
+            "check_in": request.form.get("check_in", ""),
+            "check_out": request.form.get("check_out", ""),
+            "notes": request.form.get("notes", ""),
+        }
+
+        booking_id, err = validate_and_create_booking(
+            get_db(),
+            homestay_id=homestay["id"],
+            room_id=room_id,
+            guest_name=form_data["guest_name"],
+            guest_phone=form_data["guest_phone"],
+            check_in_str=form_data["check_in"],
+            check_out_str=form_data["check_out"],
+            source="Direct",
+            status="pending",
+            deposit_status="unpaid",
+            notes=form_data["notes"],
+            public_mode=True,
+        )
+
+        if err is not None or booking_id is None:
+            year, month = _parse_month_param(request.form.get("current_month"))
+            ctx = _build_public_homestay_context(
+                homestay,
+                selected_room_id=room_id if room_id > 0 else None,
+                year=year,
+                month=month,
+                form_data=form_data,
+                form_error=err or "Could not send booking request.",
+            )
+            return render_template("public_homestay.html", requested_summary=None, **ctx), 400
+
+        ci_date = parse_iso_date(form_data["check_in"])
+        target_month = ci_date.strftime("%Y-%m") if ci_date else request.form.get("current_month")
+        return redirect(
+            url_for(
+                "public_homestay",
+                slug=slug,
+                room_id=room_id,
+                month=target_month,
+                requested=1,
+                ci=form_data["check_in"],
+                co=form_data["check_out"],
+            )
+        )
 
     return app
 

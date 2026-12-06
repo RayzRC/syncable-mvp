@@ -188,6 +188,179 @@ class SyncAbleStage1Tests(unittest.TestCase):
         self.assertEqual(turnover_resp.status_code, 200)
         self.assertIn(b"Turnover Guest", turnover_resp.data)
 
+    def test_public_page_hides_guest_names_and_phones(self) -> None:
+        resp = self.client.get("/h/demo-homestay")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(b"Demo Homestay", resp.data)
+        self.assertIn(b"Kinabalu View Room", resp.data)
+        # Guest names and phone numbers must NEVER appear on public pages
+        self.assertNotIn(b"Aiman Hakim", resp.data)
+        self.assertNotIn(b"+60123456701", resp.data)
+        self.assertNotIn(b"Dayang Nurul", resp.data)
+        self.assertNotIn(b"+60138765432", resp.data)
+
+        missing = self.client.get("/h/nonexistent-homestay")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_public_booking_request_pending_and_refuses_overlap_and_past(self) -> None:
+        conn = get_connection(self.db_path)
+        room_id = conn.execute(
+            "SELECT id FROM rooms ORDER BY sort_order LIMIT 1"
+        ).fetchone()["id"]
+        conn.close()
+
+        # Overlapping confirmed booking (today+4 to today+7 on room 1) must be refused without leaking guest info
+        overlap_resp = self.client.post(
+            "/h/demo-homestay/book",
+            data={
+                "room_id": str(room_id),
+                "guest_name": "Public Overlap",
+                "guest_phone": "+60190001111",
+                "check_in": (date.today() + timedelta(days=5)).isoformat(),
+                "check_out": (date.today() + timedelta(days=7)).isoformat(),
+            },
+        )
+        self.assertEqual(overlap_resp.status_code, 400)
+        self.assertIn(b"already booked", overlap_resp.data)
+        self.assertNotIn(b"Sarah Lim", overlap_resp.data)
+        self.assertNotIn(b"+60168882211", overlap_resp.data)
+
+        # Past check-in refused
+        past_resp = self.client.post(
+            "/h/demo-homestay/book",
+            data={
+                "room_id": str(room_id),
+                "guest_name": "Past Guest",
+                "guest_phone": "+60190001112",
+                "check_in": (date.today() - timedelta(days=2)).isoformat(),
+                "check_out": date.today().isoformat(),
+            },
+        )
+        self.assertEqual(past_resp.status_code, 400)
+        self.assertIn(b"cannot be in the past", past_resp.data)
+
+        # Free dates create a pending Direct request
+        free_ci = (date.today() + timedelta(days=20)).isoformat()
+        free_co = (date.today() + timedelta(days=23)).isoformat()
+        ok_resp = self.client.post(
+            "/h/demo-homestay/book",
+            data={
+                "room_id": str(room_id),
+                "guest_name": "Public Guest Ali",
+                "guest_phone": "+60190009999",
+                "check_in": free_ci,
+                "check_out": free_co,
+                "notes": "Arriving late",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertIn(b"Your booking request is pending", ok_resp.data)
+        # Guest phone must NOT be reflected on public confirmation page
+        self.assertNotIn(b"+60190009999", ok_resp.data)
+
+        conn = get_connection(self.db_path)
+        saved = conn.execute(
+            "SELECT * FROM bookings WHERE guest_name = 'Public Guest Ali'"
+        ).fetchone()
+        conn.close()
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved["status"], "pending")
+        self.assertEqual(saved["source"], "Direct")
+        self.assertEqual(saved["deposit_status"], "unpaid")
+
+    def test_host_confirm_blocks_dates_and_decline_keeps_free(self) -> None:
+        conn = get_connection(self.db_path)
+        room_id = conn.execute(
+            "SELECT id FROM rooms ORDER BY sort_order LIMIT 1"
+        ).fetchone()["id"]
+        conn.close()
+
+        ci = (date.today() + timedelta(days=30)).isoformat()
+        co = (date.today() + timedelta(days=33)).isoformat()
+
+        # Two competing pending requests for overlapping dates
+        self.client.post(
+            "/h/demo-homestay/book",
+            data={
+                "room_id": str(room_id),
+                "guest_name": "Pending One",
+                "guest_phone": "+60191110001",
+                "check_in": ci,
+                "check_out": co,
+            },
+        )
+        self.client.post(
+            "/h/demo-homestay/book",
+            data={
+                "room_id": str(room_id),
+                "guest_name": "Pending Two",
+                "guest_phone": "+60191110002",
+                "check_in": (date.today() + timedelta(days=31)).isoformat(),
+                "check_out": (date.today() + timedelta(days=34)).isoformat(),
+            },
+        )
+
+        conn = get_connection(self.db_path)
+        req1 = conn.execute("SELECT id FROM bookings WHERE guest_name = 'Pending One'").fetchone()
+        req2 = conn.execute("SELECT id FROM bookings WHERE guest_name = 'Pending Two'").fetchone()
+        conn.close()
+
+        # Unauthenticated confirm must redirect to login
+        unauth = self.client.post(f"/bookings/{req1['id']}/confirm", follow_redirects=False)
+        self.assertEqual(unauth.status_code, 302)
+        self.assertIn("/login", unauth.headers["Location"])
+
+        # Host logs in, sees guest phone numbers, and confirms Pending One
+        self._login()
+        cal = self.client.get("/calendar")
+        self.assertIn(b"+60191110001", cal.data)
+        self.assertIn(b"+60191110002", cal.data)
+
+        confirm1 = self.client.post(
+            f"/bookings/{req1['id']}/confirm",
+            follow_redirects=True,
+        )
+        self.assertEqual(confirm1.status_code, 200)
+        self.assertIn(b"Confirmed booking for Pending One", confirm1.data)
+
+        # Trying to confirm overlapping Pending Two must be refused
+        confirm2 = self.client.post(
+            f"/bookings/{req2['id']}/confirm",
+            follow_redirects=True,
+        )
+        self.assertEqual(confirm2.status_code, 200)
+        self.assertIn(b"Cannot confirm Pending Two", confirm2.data)
+
+        # New public request for those now-confirmed dates must be refused
+        blocked_public = self.client.post(
+            "/h/demo-homestay/book",
+            data={
+                "room_id": str(room_id),
+                "guest_name": "Late Comer",
+                "guest_phone": "+60191110003",
+                "check_in": ci,
+                "check_out": co,
+            },
+        )
+        self.assertEqual(blocked_public.status_code, 400)
+        self.assertIn(b"already booked", blocked_public.data)
+
+        # Host declines Pending Two cleanly
+        decline2 = self.client.post(
+            f"/bookings/{req2['id']}/decline",
+            follow_redirects=True,
+        )
+        self.assertEqual(decline2.status_code, 200)
+        self.assertIn(b"Declined booking request from Pending Two", decline2.data)
+
+        conn = get_connection(self.db_path)
+        s1 = conn.execute("SELECT status FROM bookings WHERE id = ?", (req1["id"],)).fetchone()["status"]
+        s2 = conn.execute("SELECT status FROM bookings WHERE id = ?", (req2["id"],)).fetchone()["status"]
+        conn.close()
+        self.assertEqual(s1, "confirmed")
+        self.assertEqual(s2, "declined")
+
 
 if __name__ == "__main__":
     unittest.main()

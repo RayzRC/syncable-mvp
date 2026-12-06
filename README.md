@@ -96,8 +96,15 @@ Then open **http://127.0.0.1:5000** in your browser (or open from your phone on 
 
 ---
 
+## Public Guest Page
+
+Each homestay has a public guest booking page (no login required):
+- **Demo Homestay guest link**: `http://127.0.0.1:5000/h/demo-homestay`
+
+---
+
 ## Project Roadmap
 
 - **Stage 1 (Done)**: Host login, one unified mobile-first calendar for all rooms, manual booking with source label & date/overlap validation, and Demo Homestay seed data.
-- **Stage 2 (Next)**: Public guest page per homestay showing available dates and booking request submission (hiding guest phone numbers).
-- **Stage 3 (Planned)**: Host confirm/decline workflow, private guest status link (deposit details + house rules), deposit paid/unpaid toggle, WhatsApp button, and BM/English toggle.
+- **Stage 2 (Done)**: Public guest page per homestay showing free dates and sending `pending` booking requests, host Confirm/Decline controls with overlap blocking, and host-only guest phone visibility.
+- **Stage 3 (Planned)**: Private guest status link (deposit details + house rules after confirmation), deposit paid/unpaid toggle, WhatsApp button, and BM/English toggle.
