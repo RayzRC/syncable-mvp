@@ -1,4 +1,5 @@
 # SyncAble MVP
+**Live demo:** https://rexiles.pythonanywhere.com/
 
 A mobile-first booking calendar built for small independent homestays in Sabah.
 
@@ -10,7 +11,7 @@ Why this stack for an MVP:
 - **Zero build step & instant local run**: No Node bundler, TypeScript compile step, or external database server required. Python's built-in `sqlite3` auto-creates and seeds **Demo Homestay** and **Rumah Tamu Kampung** on first run.
 - **Simple & maintainable**: One small Flask app (`app.py`), one database/validation module (`db.py`), clean Jinja2 templates, and mobile-first CSS.
 - **Free public deployment**:
-  - **PythonAnywhere (Recommended for zero-cost SQLite persistence)**: Free tier gives a public `https://<username>.pythonanywhere.com` link with persistent disk storage for the SQLite file and no credit card required.
+  - **PythonAnywhere (Recommended for zero-cost SQLite persistence)**: The free tier gives a public `https://<username>.pythonanywhere.com` link with persistent disk storage for the SQLite file and no credit card required.
   - **Render / Koyeb**: Also works on free web service tiers using `gunicorn app:app` (note: free ephemeral disks reset on redeploy unless connected to an external Postgres/Turso database later).
 
 ---
@@ -25,14 +26,14 @@ On first startup, the app seeds two demo homestays:
 - **1 pending booking request**
 - **Host Email**: `host@demohomestay.my`
 - **Password**: `sabah123`
-- **Public Guest Page**: `http://127.0.0.1:5000/h/demo-homestay`
+- **Public Guest Page**: `https://rexiles.pythonanywhere.com/h/demo-homestay`
 
 ### 2. Rumah Tamu Kampung (`Kota Belud, Sabah`) — Single whole-house unit
 - **1 unit**: Rumah Kampung (3 Bedrooms) (`Whole house`)
 - **2 confirmed bookings**
 - **Host Email**: `kampung@rumahtamu.my`
 - **Password**: `kampung123`
-- **Public Guest Page**: `http://127.0.0.1:5000/h/rumah-tamu-kampung`
+- **Public Guest Page**: `https://rexiles.pythonanywhere.com/h/rumah-tamu-kampung`
 
 ---
 
@@ -107,11 +108,11 @@ Then open **http://127.0.0.1:5000** in your browser (or open from your phone on 
 ## Public Guest & Host Pages
 
 Each homestay has a public guest booking page and private token-based status links (with an **EN / BM** language switch):
-- **Demo Homestay guest link**: `http://127.0.0.1:5000/h/demo-homestay`
-- **Rumah Tamu Kampung guest link**: `http://127.0.0.1:5000/h/rumah-tamu-kampung`
-- **Private guest status link**: `http://127.0.0.1:5000/status/<private_token>` (shown automatically after a guest submits a request, and shareable by the host via WhatsApp)
-- **Host units page**: `http://127.0.0.1:5000/units` (add, edit, and delete units: Whole house / Room / Chalet)
-- **Host settings page**: `http://127.0.0.1:5000/settings` (edit WhatsApp number, deposit details, and house rules)
+- **Demo Homestay guest link**: `https://rexiles.pythonanywhere.com/h/demo-homestay`
+- **Rumah Tamu Kampung guest link**: `https://rexiles.pythonanywhere.com/h/rumah-tamu-kampung`
+- **Private guest status link**: `https://rexiles.pythonanywhere.com/status/<private_token>` (shown automatically after a guest submits a request, and shareable by the host via WhatsApp)
+- **Host units page**: `https://rexiles.pythonanywhere.com/units` (add, edit, and delete units: Whole house / Room / Chalet)
+- **Host settings page**: `https://rexiles.pythonanywhere.com/settings` (edit WhatsApp number, deposit details, and house rules)
 
 ---
 
