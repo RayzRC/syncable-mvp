@@ -156,19 +156,8 @@
         <input type="hidden" name="current_month" id="pubCurrentMonth" value="{{ month_param }}">
         <input type="hidden" name="lang" value="{{ lang }}">
 
-        {% if rooms|length > 1 %}
-        <label class="field">
-          <span>{{ t['unit_label'] }}</span>
-          <select name="room_id" id="pubRoomSelect" required>
-            {% for r in rooms %}
-              <option value="{{ r['id'] }}" {% if form_data['room_id']|string == r['id']|string %}selected{% endif %}>
-                {{ r['name'] }} (RM {{ r['nightly_rate'] }}/{{ t['per_night'] }})
-              </option>
-            {% endfor %}
-          </select>
-        </label>
-        {% elif rooms|length == 1 %}
-          <input type="hidden" name="room_id" id="pubRoomSelect" value="{{ rooms[0]['id'] }}">
+        {% if selected_room_id %}
+          <input type="hidden" name="room_id" id="pubRoomSelect" value="{{ selected_room_id }}">
         {% endif %}
 
         <div class="form-grid-2">
@@ -197,6 +186,43 @@
           <span>{{ t['notes_label'] }}</span>
           <input type="text" name="notes" value="{{ form_data['notes'] }}" placeholder="{{ t['notes_ph'] }}">
         </label>
+
+        {% if public_homestay['has_deposit_info'] %}
+        <div class="deposit-info-box" aria-label="{{ t['deposit_details_heading'] }}">
+          <h3>{{ t['deposit_details_heading'] }}</h3>
+          <p class="muted small no-margin">{{ t['deposit_direct_note'] }}</p>
+          {% if public_homestay['deposit_amount'] or public_homestay['deposit_bank'] or public_homestay['deposit_account'] or public_homestay['deposit_instructions'] %}
+          <dl class="deposit-info-list">
+            {% if public_homestay['deposit_amount'] %}
+            <div>
+              <dt>{{ t['deposit_amount_label'] }}</dt>
+              <dd>{{ public_homestay['deposit_amount'] }}</dd>
+            </div>
+            {% endif %}
+            {% if public_homestay['deposit_bank'] %}
+            <div>
+              <dt>{{ t['deposit_bank_label'] }}</dt>
+              <dd>{{ public_homestay['deposit_bank'] }}</dd>
+            </div>
+            {% endif %}
+            {% if public_homestay['deposit_account'] %}
+            <div>
+              <dt>{{ t['deposit_account_label'] }}</dt>
+              <dd>{{ public_homestay['deposit_account'] }}</dd>
+            </div>
+            {% endif %}
+            {% if public_homestay['deposit_instructions'] %}
+            <div>
+              <dt>{{ t['deposit_proof_label'] }}</dt>
+              <dd>{{ public_homestay['deposit_instructions'] }}</dd>
+            </div>
+            {% endif %}
+          </dl>
+          {% elif public_homestay['deposit_details'] %}
+          <p class="small no-margin">{{ public_homestay['deposit_details'] }}</p>
+          {% endif %}
+        </div>
+        {% endif %}
 
         <button type="submit" class="btn btn-primary btn-block" id="pubSubmitBtn">{{ t['send_request'] }}</button>
 

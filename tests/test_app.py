@@ -843,6 +843,104 @@ class SyncAbleStage1Tests(unittest.TestCase):
         self.assertIn(b"month=2027-02", next_month_resp.data)
         self.assertIn(b"month=2027-04", next_month_resp.data)
 
+    def test_active_upcoming_list_excludes_past_bookings(self) -> None:
+        self._login()
+        conn = get_connection(self.db_path)
+        demo = conn.execute("SELECT id FROM homestays WHERE slug = 'demo-homestay'").fetchone()
+        room = conn.execute(
+            "SELECT id FROM rooms WHERE homestay_id = ? ORDER BY sort_order LIMIT 1",
+            (demo["id"],),
+        ).fetchone()
+
+        today = date.today()
+        past_ci = (today - timedelta(days=4)).isoformat()
+        past_co = (today - timedelta(days=1)).isoformat()
+        today_ci = (today - timedelta(days=2)).isoformat()
+        today_co = today.isoformat()
+
+        conn.execute(
+            """
+            INSERT INTO bookings (
+                homestay_id, room_id, guest_name, guest_phone,
+                check_in, check_out, source, status, deposit_status,
+                private_token, notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                demo["id"], room["id"], "Past Ended Guest", "+60190001234",
+                past_ci, past_co, "Direct", "confirmed", "paid",
+                "tok-past-ended", "", "2026-12-01 10:00:00",
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO bookings (
+                homestay_id, room_id, guest_name, guest_phone,
+                check_in, check_out, source, status, deposit_status,
+                private_token, notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                demo["id"], room["id"], "Checkout Today Guest", "+60190001235",
+                today_ci, today_co, "Direct", "confirmed", "paid",
+                "tok-checkout-today", "", "2026-12-02 10:00:00",
+            ),
+        )
+        conn.commit()
+        conn.close()
+
+        cal = self.client.get("/calendar")
+        self.assertEqual(cal.status_code, 200)
+        self.assertNotIn(b"Past Ended Guest", cal.data)
+        self.assertIn(b"Checkout Today Guest", cal.data)
+
+    def test_guest_page_deposit_info_hidden_dropdown_and_pageshow_reset(self) -> None:
+        # EN public page shows deposit details + direct-to-host note, hides unit dropdown
+        pub_en = self.client.get("/h/demo-homestay?lang=en")
+        self.assertEqual(pub_en.status_code, 200)
+        html_en = pub_en.data.decode("utf-8")
+        self.assertIn("Deposit Details", html_en)
+        self.assertIn("Deposit is paid directly to the host after the host confirms your booking.", html_en)
+        self.assertIn("50% of total stay (min. RM 100)", html_en)
+        self.assertIn("Maybank / DuitNow", html_en)
+        self.assertIn("5101-2345-6789 (Demo Homestay Sabah)", html_en)
+        self.assertNotIn('<select name="room_id"', html_en)
+        self.assertIn('<input type="hidden" name="room_id" id="pubRoomSelect"', html_en)
+        self.assertIn("pageshow", html_en)
+
+        # BM public page shows translated deposit heading and note
+        pub_bm = self.client.get("/h/demo-homestay?lang=bm")
+        self.assertEqual(pub_bm.status_code, 200)
+        html_bm = pub_bm.data.decode("utf-8")
+        self.assertIn("Maklumat Deposit", html_bm)
+        self.assertIn("Deposit dibayar terus kepada hos selepas hos mengesahkan tempahan anda.", html_bm)
+
+        # public_guest.js re-enables submit button on pageshow (bfcache back navigation)
+        with self.client.get("/static/public_guest.js") as js_resp:
+            self.assertEqual(js_resp.status_code, 200)
+            js_text = js_resp.data.decode("utf-8")
+        self.assertIn("pageshow", js_text)
+        self.assertIn("submitBtn.disabled = false", js_text)
+
+        # When deposit fields are not set, show nothing
+        conn = get_connection(self.db_path)
+        conn.execute(
+            """
+            UPDATE homestays
+            SET deposit_amount = '', deposit_bank = '', deposit_account = '',
+                deposit_instructions = '', deposit_details = ''
+            WHERE slug = 'demo-homestay'
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        pub_no_dep = self.client.get("/h/demo-homestay?lang=en")
+        self.assertEqual(pub_no_dep.status_code, 200)
+        html_no_dep = pub_no_dep.data.decode("utf-8")
+        self.assertNotIn("deposit-info-box", html_no_dep)
+        self.assertNotIn("Deposit is paid directly to the host", html_no_dep)
+
 
 if __name__ == "__main__":
     unittest.main()

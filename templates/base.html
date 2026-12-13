@@ -69,11 +69,21 @@
       if (!(form instanceof HTMLFormElement)) return;
       const btn = form.querySelector('button[type="submit"]:not([disabled])');
       if (!btn) return;
+      btn.dataset.submitDisabled = "true";
       btn.classList.add("is-loading");
       btn.setAttribute("aria-busy", "true");
       window.setTimeout(function () {
         btn.disabled = true;
       }, 0);
+    });
+
+    window.addEventListener("pageshow", function () {
+      document.querySelectorAll('button[type="submit"][data-submit-disabled="true"]').forEach(function (btn) {
+        btn.disabled = false;
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+        delete btn.dataset.submitDisabled;
+      });
     });
   </script>
   {% block scripts %}{% endblock %}

@@ -269,5 +269,13 @@
     });
   }
 
+  window.addEventListener("pageshow", () => {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.classList.remove("is-loading");
+      submitBtn.removeAttribute("aria-busy");
+    }
+  });
+
   renderCalendar();
 })();

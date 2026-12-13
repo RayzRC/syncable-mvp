@@ -378,8 +378,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     )
                 month_weeks.append(week_cells)
 
-        # Upcoming / recent bookings list: pending requests sorted earliest first
-        recent_cutoff = (today - timedelta(days=7)).isoformat()
+        # Active & upcoming bookings list (ending today or later): pending requests sorted earliest first
+        active_cutoff = today.isoformat()
         upcoming_rows = db.execute(
             """
             SELECT b.*, r.name AS room_name
@@ -393,7 +393,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
               CASE WHEN b.status = 'pending' THEN b.created_at ELSE b.check_in END ASC,
               b.id ASC
             """,
-            (homestay_id, recent_cutoff),
+            (homestay_id, active_cutoff),
         ).fetchall()
 
         upcoming_bookings = []
@@ -897,6 +897,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             t["wa_inquiry_prefill"].format(homestay=homestay["name"]),
         )
 
+        deposit_amount = (homestay["deposit_amount"] or "").strip()
+        deposit_bank = (homestay["deposit_bank"] or "").strip()
+        deposit_account = (homestay["deposit_account"] or "").strip()
+        deposit_instructions = (homestay["deposit_instructions"] or "").strip()
+        deposit_details = (homestay["deposit_details"] or "").strip()
+        has_deposit_info = bool(
+            deposit_amount or deposit_bank or deposit_account or deposit_instructions or deposit_details
+        )
+
         return {
             "lang": lang,
             "t": t,
@@ -907,6 +916,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "name": homestay["name"],
                 "slug": homestay["slug"],
                 "location": homestay["location"],
+                "deposit_amount": deposit_amount,
+                "deposit_bank": deposit_bank,
+                "deposit_account": deposit_account,
+                "deposit_instructions": deposit_instructions,
+                "deposit_details": deposit_details,
+                "has_deposit_info": has_deposit_info,
             },
             "host_whatsapp_url": host_wa_url,
             "rooms": rooms,
@@ -925,7 +940,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.route("/h/<slug>", methods=["GET"])
     def public_homestay(slug: str):
         homestay = get_db().execute(
-            "SELECT id, name, slug, location, whatsapp_number FROM homestays WHERE slug = ?",
+            """
+            SELECT id, name, slug, location, whatsapp_number,
+                   deposit_amount, deposit_bank, deposit_account,
+                   deposit_instructions, deposit_details
+            FROM homestays
+            WHERE slug = ?
+            """,
             (slug,),
         ).fetchone()
         if homestay is None:
@@ -955,7 +976,13 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.route("/h/<slug>/book", methods=["POST"])
     def public_request_booking(slug: str):
         homestay = get_db().execute(
-            "SELECT id, name, slug, location, whatsapp_number FROM homestays WHERE slug = ?",
+            """
+            SELECT id, name, slug, location, whatsapp_number,
+                   deposit_amount, deposit_bank, deposit_account,
+                   deposit_instructions, deposit_details
+            FROM homestays
+            WHERE slug = ?
+            """,
             (slug,),
         ).fetchone()
         if homestay is None:
